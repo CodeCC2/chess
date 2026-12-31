@@ -423,7 +423,9 @@ function setUp3d() {
       if (view !== '3d' || $('game').hidden) return;
       const frame = $('frame');
       const css = (name) => parseFloat(getComputedStyle(frame).getPropertyValue(name));
-      set3d = new Pieces3D({ board: frame, tilt: () => css('--tilt'), distance: () => css('--away') * frame.offsetWidth, span: [1.24, 1.08] });
+      set3d = new Pieces3D({ board: frame, tilt: () => css('--tilt'), distance: () => css('--away') * frame.offsetWidth,
+        // Sized and placed so that a whole piece, head included, stays inside its own square.
+        scale: [0.84, 0.78], nudge: 0.12, span: [1.24, 1.08] });
       $('game').classList.add('ready3d');
     }).catch(() => {
       can3d = false;

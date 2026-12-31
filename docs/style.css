@@ -190,8 +190,8 @@ button:disabled { opacity: .55; cursor: default; border-color: var(--line); }
 #stage { position: relative; display: flow-root; }
 #frame .edge { display: none; }
 #game.three {
-  --tilt: 36deg; --away: 3.2; /* camera distance in board widths */
-  --size: min(100vw - 1.5rem, (100dvh - 10rem) / .8, 900px);
+  --tilt: 32deg; --away: 7; /* camera distance in board widths: far away, so every row is seen at the same angle */
+  --size: min(100vw - 1.5rem, (100dvh - 10rem) / .88, 900px);
   --near: calc(var(--away) / (var(--away) - .5 * sin(var(--tilt))));
   --far: calc(var(--away) / (var(--away) + .5 * sin(var(--tilt))));
   --side: calc(var(--size) / var(--near));
@@ -200,7 +200,7 @@ button:disabled { opacity: .55; cursor: default; border-color: var(--line); }
 #game.three #frame {
   width: var(--side); transform-style: preserve-3d; box-shadow: none;
   transform: perspective(calc(var(--away) * var(--side))) rotateX(var(--tilt));
-  margin: calc(var(--side) * (.5 * cos(var(--tilt)) * var(--far) - .44)) auto calc(var(--side) * (.5 * cos(var(--tilt)) * var(--near) - .475));
+  margin: calc(var(--side) * (.5 * cos(var(--tilt)) * var(--far) - .48)) auto calc(var(--side) * (.5 * cos(var(--tilt)) * var(--near) - .475));
 }
 #game.three #frame .edge {
   display: block; position: absolute; top: calc(100% + var(--frame)); left: calc(var(--frame) * -1); right: calc(var(--frame) * -1); height: calc(var(--side) * .045);
@@ -258,10 +258,10 @@ dialog::backdrop { background: rgb(16 8 10 / .7); }
 #toast { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); width: max-content; max-width: 92vw; z-index: 20; background: var(--pearl); color: #2b1418; font-weight: 600; padding: .75rem 1.25rem; border-radius: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .6); }
 
 @media (min-width: 901px) {
-  #game.three { --size: min(100vw - 24.5rem, (100dvh - 10rem) / .8, 900px); }
+  #game.three { --size: min(100vw - 24.5rem, (100dvh - 10rem) / .88, 900px); }
 }
 @media (max-width: 760px) {
-  #game.three { --tilt: 32deg; --frame: 9px; }
+  #game.three { --frame: 9px; }
   .panel { padding: 1.3rem; }
   #online-panel .row button { flex: 1 1 auto; }
   #bot-panel .primary, #local-panel .primary { justify-self: stretch; }

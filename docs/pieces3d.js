@@ -130,7 +130,7 @@ function knight() {
     const mane = [[0.045, 0.86], [0.115, 0.76], [0.145, 0.62], [0.145, 0.45], [0.125, 0.3]].map(([x, y]) => new T.Vector3(x, y, z * surface(x, y)));
     gold.push(new T.TubeGeometry(new T.CatmullRomCurve3(mane), 40, 0.011, 8));
   }
-  const turn = 28 * RAD; // three-quarter view: the profile stays readable from the player's seat
+  const turn = 14 * RAD; // almost in profile, so it reads as a horse from the player's seat
   return {
     body: [turned(...foot(0.32), [0.2, 0.2], [0, 0.2]), toCreased(head).rotateY(turn)],
     gold: gold.map((g, i) => (i ? g.rotateY(turn) : g)),
@@ -158,8 +158,9 @@ function pieceKit() {
   for (const [type, build] of Object.entries({ p: pawn, r: rook, n: knight, b: bishop, q: queen, k: king })) {
     const { body, gold } = build();
     shapes[type] = { body: merged(body), gold: merged(gold) };
-    // Keep the tall pieces low enough not to cover the middle of the square behind them.
-    if (type === 'k' || type === 'q') Object.values(shapes[type]).forEach((g) => g.scale(1, 0.9, 1));
+    // Keep the tall pieces low enough not to reach into the square behind them.
+    const height = { k: 0.79, q: 0.77, r: 0.9 }[type];
+    if (height) Object.values(shapes[type]).forEach((g) => g.scale(1, height, 1));
   }
   kit = {
     shapes,
@@ -180,10 +181,12 @@ export class Pieces3D {
    * board     the tilted element; its content box is the 8x8 grid
    * tilt/turn degrees, distance in px: functions returning the values used in the CSS transform
    * span      canvas size relative to the board element, [width, height]
+   * scale     piece size, [width, height]
+   * nudge     how far pieces stand in front of the middle of their square
    * Throws when WebGL is not available.
    */
-  constructor({ board, tilt, turn = () => 0, distance, span, moveMs = 260 }) {
-    Object.assign(this, { board, tilt, turn, distance, span, moveMs, pieces: [], held: null, frame: 0 });
+  constructor({ board, tilt, turn = () => 0, distance, span, scale = [0.9, 0.9], nudge = 0, moveMs = 260 }) {
+    Object.assign(this, { board, tilt, turn, distance, span, scale, nudge, moveMs, pieces: [], held: null, frame: 0 });
     const renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.92;
@@ -276,7 +279,7 @@ export class Pieces3D {
     for (const [p, want] of next) {
       const jump = p.sq !== want.sq && p.type === 'n' ? 0.6 : 0;
       p.sq = want.sq;
-      const goal = { x: want.col - 3.5, z: want.row - 3.5, y: want.sq === raised ? 0.16 : 0, scale: 1 };
+      const goal = { x: want.col - 3.5, z: want.row - 3.5 + this.nudge, y: want.sq === raised ? 0.16 : 0, scale: 1 };
       this.animate(p, goal, instant ? 0 : this.moveMs, 0, now, jump);
     }
     this.redraw();
@@ -285,12 +288,14 @@ export class Pieces3D {
   add({ sq, color, type, col, row }) {
     const { shapes, [color]: body, gold } = pieceKit();
     const group = new T.Group();
+    const [width, height] = this.scale;
     for (const [geometry, material] of [[shapes[type].body, body], [shapes[type].gold, gold]]) {
       const mesh = new T.Mesh(geometry, material);
       mesh.castShadow = mesh.receiveShadow = true;
+      mesh.scale.set(width, height, width);
       group.add(mesh);
     }
-    group.position.set(col - 3.5, 0, row - 3.5);
+    group.position.set(col - 3.5, 0, row - 3.5 + this.nudge);
     this.scene.add(group);
     const piece = { sq, color, type, group, goal: null, from: null, leaving: false };
     group.userData.piece = piece;
