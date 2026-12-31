@@ -388,12 +388,50 @@ function renderBoard() {
     el.classList.toggle('mine', movable && p?.color === chess.turn());
     el.setAttribute('aria-label', p ? `${sq} ${PIECE[p.type]}${SIDE[p.color]}` : sq);
   }
+  setUp3d();
+  if (set3d) {
+    const ranks = bottom === 'w' ? '87654321' : '12345678';
+    const files = bottom === 'w' ? 'abcdefgh' : 'hgfedcba';
+    const pieces = chess.board().flat().filter(Boolean)
+      .map(({ square: sq, color, type }) => ({ sq, color, type, col: files.indexOf(sq[0]), row: ranks.indexOf(sq[1]) }));
+    set3d.sync(pieces, { instant: shown.bottom !== bottom, raised: selected });
+  }
   if (last && shown.ply === history.length - 1) {
-    if (dropped !== last.to) slide(last.from, last.to);
+    if (!set3d && dropped !== last.to) slide(last.from, last.to);
     click(last.captured);
   }
   dropped = null;
   shown = { ply: history.length, bottom };
+}
+
+// The 3D set needs WebGL and CSS trigonometry; without them the flat board is used.
+let view = localStorage.getItem('view') ?? '3d';
+let can3d = CSS.supports('width', 'calc(1px * sin(30deg))');
+let set3d = null;
+let loading3d = false;
+
+function setUp3d() {
+  const wanted = view === '3d' && can3d;
+  $('game').classList.toggle('three', wanted);
+  if (!wanted) {
+    set3d?.dispose();
+    set3d = null;
+    $('game').classList.remove('ready3d');
+  } else if (!set3d && !loading3d) {
+    loading3d = true;
+    load3d().then(({ Pieces3D }) => {
+      if (view !== '3d' || $('game').hidden) return;
+      const frame = $('frame');
+      const css = (name) => parseFloat(getComputedStyle(frame).getPropertyValue(name));
+      set3d = new Pieces3D({ board: frame, tilt: () => css('--tilt'), distance: () => css('--away') * frame.offsetWidth, span: [1.24, 1.08] });
+      $('game').classList.add('ready3d');
+    }).catch(() => {
+      can3d = false;
+    }).finally(() => {
+      loading3d = false;
+      render();
+    });
+  }
 }
 
 let dropped = null; // square a piece was dropped on by hand: no slide animation needed
@@ -502,6 +540,8 @@ function renderPanel() {
   $('assist').hidden = !ownsRoom() || Boolean(result);
   $('assist').textContent = online && state.assist === me ? 'ปิดตัวช่วยเดิน' : 'เปิดตัวช่วยเดิน';
   $('undo').hidden = online;
+  $('view').hidden = !can3d;
+  $('view').textContent = view === '3d' ? 'มุมมอง 2D' : 'มุมมอง 3D';
   // The bot opens when you are black, so its first move alone cannot be taken back.
   $('undo').disabled = moves.length < (mode === 'bot' && me === 'b' ? 2 : 1);
 
@@ -522,6 +562,7 @@ function renderPanel() {
 
 function endDrag() {
   if (!drag) return;
+  set3d?.release();
   drag.piece.classList.remove('dragging');
   drag.piece.removeAttribute('style');
   drag = null;
@@ -533,8 +574,7 @@ function choose(sq) {
   if (!canMove()) return;
   if (selected && selected !== sq) {
     const from = selected;
-    const legal = game.chess.moves({ square: from, verbose: true }).some((m) => m.to === sq);
-    if (legal) {
+    if (canReach(from, sq)) {
       selected = null;
       tryMove(from, sq);
       return render();
@@ -544,14 +584,23 @@ function choose(sq) {
   render();
 }
 
-$('board').addEventListener('pointerdown', (e) => {
-  const el = e.target.closest('.sq');
-  if (!el || e.button || !canMove()) return;
-  const sq = el.dataset.sq;
-  if (!isOwn(sq)) return; // destinations are handled on click
+const canReach = (from, to) => game.chess.moves({ square: from, verbose: true }).some((m) => m.to === to);
+
+// In 3D a piece can stand in front of another square: what is seen under the pointer wins.
+function squareAt(e) {
+  const seen = set3d?.pick(e.clientX, e.clientY);
+  if (seen && (isOwn(seen) || (selected && canReach(selected, seen)))) return seen;
+  return e.target.closest('.sq')?.dataset.sq;
+}
+
+$('stage').addEventListener('pointerdown', (e) => {
+  if (e.button || !canMove()) return;
+  const sq = squareAt(e);
+  if (!sq || !isOwn(sq)) return; // destinations are handled on click
   const wasSelected = selected === sq;
   selected = sq;
   render();
+  const el = squareEl(sq);
   drag = { from: sq, piece: el.querySelector('.piece'), x: e.clientX, y: e.clientY, size: el.offsetWidth, moved: false, wasSelected };
 });
 
@@ -559,6 +608,7 @@ addEventListener('pointermove', (e) => {
   if (!drag) return;
   if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
   drag.moved = true;
+  if (set3d) return set3d.hold(drag.from, e.clientX, e.clientY);
   drag.piece.classList.add('dragging');
   const { size } = drag;
   Object.assign(drag.piece.style, {
@@ -574,9 +624,9 @@ addEventListener('pointerup', (e) => {
     if (wasSelected) { selected = null; render(); }
     return;
   }
-  const to = document.elementFromPoint(e.clientX, e.clientY)?.closest('.sq')?.dataset.sq;
-  if (!to || to === from) return;
-  if (!game.chess.moves({ square: from, verbose: true }).some((m) => m.to === to)) return;
+  const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('.sq')?.dataset.sq;
+  const to = [under, set3d?.pick(e.clientX, e.clientY)].find((sq) => sq && sq !== from && canReach(from, sq));
+  if (!to) return;
   selected = null;
   dropped = to;
   tryMove(from, to).then((ok) => { if (!ok) { dropped = null; render(); } });
@@ -585,9 +635,11 @@ addEventListener('pointercancel', endDrag);
 
 // Destinations wait for the full click: opening the promotion dialog on pointerdown would let
 // the same tap land on the dialog. Keyboard activation is a click with detail 0.
-$('board').addEventListener('click', (e) => {
-  const el = e.target.closest('.sq');
-  if (el && canMove() && (e.detail === 0 || !isOwn(el.dataset.sq))) choose(el.dataset.sq);
+$('stage').addEventListener('click', (e) => {
+  if (!canMove()) return;
+  const keyboard = e.detail === 0;
+  const sq = keyboard ? e.target.closest('.sq')?.dataset.sq : squareAt(e);
+  if (sq && (keyboard || !isOwn(sq))) choose(sq);
 });
 
 // ---------- decoration ----------
@@ -595,7 +647,8 @@ $('board').addEventListener('click', (e) => {
 for (const el of document.querySelectorAll('[data-pieces]')) {
   el.innerHTML = el.dataset.pieces.split(' ').map(([color, type]) => pieceSvg(color, type)).join('');
 }
-playHero(document.querySelector('.scene'));
+const load3d = () => import('./pieces3d.js');
+playHero(document.querySelector('.scene'), load3d);
 
 // ---------- buttons ----------
 
@@ -640,6 +693,11 @@ $('resign').onclick = async () => {
 };
 $('assist').onclick = () => send({ t: 'assist', on: game.state.assist !== game.me });
 $('undo').onclick = undo;
+$('view').onclick = () => {
+  view = view === '3d' ? '2d' : '3d';
+  localStorage.setItem('view', view);
+  render();
+};
 $('flip').onclick = () => { game.bottom = other(game.bottom); render(); };
 $('rematch').onclick = () => {
   if (game.mode === 'online') return send({ t: 'rematch' });

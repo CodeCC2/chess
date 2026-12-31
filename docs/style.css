@@ -93,12 +93,13 @@ button:disabled { opacity: .55; cursor: default; border-color: var(--line); }
 #local-panel .emblem .piece + .piece { margin-left: -30px; }
 #bot-panel h2 { padding-right: 4.5rem; }
 
-.scene { perspective: 1000px; display: grid; place-items: center; height: clamp(230px, 62vw, 400px); pointer-events: none; }
+.scene { position: relative; display: grid; place-items: center; height: clamp(230px, 62vw, 400px); pointer-events: none; }
 .scene-board {
   --side: clamp(215px, 58vw, 390px);
   --tilt: 56deg; --turn: 32deg; --thick: 20px;
   position: relative; width: var(--side); height: var(--side);
-  transform: translateY(6%) rotateX(var(--tilt)) rotateZ(var(--turn));
+  top: 6%;
+  transform: perspective(1000px) rotateX(var(--tilt)) rotateZ(var(--turn));
   transform-style: preserve-3d;
   outline: 12px solid #3a1a1d; box-shadow: 0 0 0 13.500px var(--gold), 40px 40px 70px 20px rgb(0 0 0 / .6);
   background:
@@ -120,6 +121,8 @@ button:disabled { opacity: .55; cursor: default; border-color: var(--line); }
   transition: opacity .35s .35s;
 }
 .stand::before { content: ""; position: absolute; inset: 14%; border-radius: 50%; background: radial-gradient(rgb(20 8 10 / .55), transparent 70%); transition: opacity .35s .35s; }
+.ready3d .stand { display: none; }
+.pieces3d { position: absolute; pointer-events: none; }
 .stand.gone .piece, .stand.gone::before { opacity: 0; }
 
 @media (min-width: 900px) {
@@ -127,7 +130,7 @@ button:disabled { opacity: .55; cursor: default; border-color: var(--line); }
   #lobby header { grid-column: 1; align-self: end; padding-bottom: .5rem; }
   #online-panel { grid-column: 1; }
   .scene { grid-column: 2; grid-row: 1 / span 2; height: auto; min-height: 480px; }
-  .scene-board { --side: clamp(262px, 28vw, 356px); --thick: 24px; transform: translate(3%, -6%) rotateX(var(--tilt)) rotateZ(var(--turn)); }
+  .scene-board { --side: clamp(262px, 28vw, 356px); --thick: 24px; left: 3%; top: -4%; }
 }
 
 /* ---------- waiting room ---------- */
@@ -156,6 +159,7 @@ button:disabled { opacity: .55; cursor: default; border-color: var(--line); }
 
 /* ---------- game ---------- */
 #game {
+  overflow-x: clip;
   --frame: 22px;
   --size: min(100vw - 1.5rem, 100dvh - 9.5rem, 780px);
   display: flex; flex-wrap: wrap; justify-content: center; gap: 1.75rem;
@@ -181,6 +185,29 @@ button:disabled { opacity: .55; cursor: default; border-color: var(--line); }
 #frame { position: relative; width: var(--size); aspect-ratio: 1; }
 #arrow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #arrow path { fill: #2b1418; fill-opacity: .88; stroke: var(--gold); stroke-width: .045; stroke-linejoin: round; }
+/* 3D view: the board is tilted here and pieces3d.js draws the pieces with the same projection.
+   --near and --far are how much perspective stretches the closest and shrinks the farthest edge. */
+#stage { position: relative; display: flow-root; }
+#frame .edge { display: none; }
+#game.three {
+  --tilt: 36deg; --away: 3.2; /* camera distance in board widths */
+  --size: min(100vw - 1.5rem, (100dvh - 10rem) / .8, 900px);
+  --near: calc(var(--away) / (var(--away) - .5 * sin(var(--tilt))));
+  --far: calc(var(--away) / (var(--away) + .5 * sin(var(--tilt))));
+  --side: calc(var(--size) / var(--near));
+}
+#game.three #stage { touch-action: none; user-select: none; -webkit-user-select: none; }
+#game.three #frame {
+  width: var(--side); transform-style: preserve-3d; box-shadow: none;
+  transform: perspective(calc(var(--away) * var(--side))) rotateX(var(--tilt));
+  margin: calc(var(--side) * (.5 * cos(var(--tilt)) * var(--far) - .44)) auto calc(var(--side) * (.5 * cos(var(--tilt)) * var(--near) - .475));
+}
+#game.three #frame .edge {
+  display: block; position: absolute; top: calc(100% + var(--frame)); left: calc(var(--frame) * -1); right: calc(var(--frame) * -1); height: calc(var(--side) * .045);
+  background: linear-gradient(#6b3029, #2b1214); border-top: 1px solid var(--gold); transform-origin: top; transform: rotateX(-90deg);
+}
+#game.ready3d .slot { visibility: hidden; }
+
 #board {
   display: grid; grid-template: repeat(8, minmax(0, 1fr)) / repeat(8, minmax(0, 1fr));
   width: 100%; height: 100%;
@@ -230,7 +257,11 @@ dialog::backdrop { background: rgb(16 8 10 / .7); }
 #promotion button:hover { background: var(--gold); }
 #toast { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); width: max-content; max-width: 92vw; z-index: 20; background: var(--pearl); color: #2b1418; font-weight: 600; padding: .75rem 1.25rem; border-radius: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .6); }
 
+@media (min-width: 901px) {
+  #game.three { --size: min(100vw - 24.5rem, (100dvh - 10rem) / .8, 900px); }
+}
 @media (max-width: 760px) {
+  #game.three { --tilt: 32deg; --frame: 9px; }
   .panel { padding: 1.3rem; }
   #online-panel .row button { flex: 1 1 auto; }
   #bot-panel .primary, #local-panel .primary { justify-self: stretch; }

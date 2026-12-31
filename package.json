@@ -9,11 +9,13 @@
   "scripts": {
     "start": "http-server docs -p 3000 -c-1",
     "test": "node --test",
-    "vendor": "cp node_modules/chess.js/dist/esm/chess.js docs/vendor/chess.js && cp node_modules/chess.js/LICENSE docs/vendor/chess.js.LICENSE && cp node_modules/peerjs/dist/peerjs.min.js docs/vendor/peerjs.min.js && cp node_modules/peerjs/LICENSE docs/vendor/peerjs.LICENSE"
+    "vendor": "cp node_modules/chess.js/dist/esm/chess.js docs/vendor/chess.js && cp node_modules/chess.js/LICENSE docs/vendor/chess.js.LICENSE && cp node_modules/peerjs/dist/peerjs.min.js docs/vendor/peerjs.min.js && cp node_modules/peerjs/LICENSE docs/vendor/peerjs.LICENSE && esbuild scripts/three-entry.js --bundle --minify --format=esm --outfile=docs/vendor/three.js && cp node_modules/three/LICENSE docs/vendor/three.LICENSE"
   },
   "devDependencies": {
     "chess.js": "^1.4.0",
+    "esbuild": "^0.28.2",
     "http-server": "^14.1.1",
-    "peerjs": "^1.5.5"
+    "peerjs": "^1.5.5",
+    "three": "^0.188.0"
   }
 }
