@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Lobby } from '../lib/rooms.js';
+import { Lobby } from '../docs/rooms.js';
 
 class Client {
   constructor(lobby) { this.lobby = lobby; }
@@ -60,17 +60,22 @@ test('third player cannot enter; bad code and own room are reported', () => {
   assert.equal(c.error, 'bad_request');
 });
 
-test('quick match pairs only equal time controls', () => {
-  const lobby = new Lobby();
-  const [a, b, c] = [1, 2, 3].map(() => new Client(lobby));
-  a.do('quick', { tc: '0+0' });
-  b.do('quick', { tc: '5+0' });
-  assert.equal(b.state.started, false);
-  c.do('quick', { tc: '0+0' });
-  assert.equal(a.state.started, true);
-  assert.notEqual(a.seat.color, c.seat.color);
-  b.do('leave');
-  assert.equal(lobby.rooms.size, 1);
+test('restores a hosted game from a snapshot', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { lobby, w, b } = pair('5+0');
+  play(w, b, ['e2e4', 'e7e5', 'g1f3']);
+  const saved = JSON.parse(JSON.stringify(lobby.snapshot()));
+  t.mock.timers.tick(20_000);
+  const again = new Lobby();
+  again.restore(saved, 'w');
+  const w2 = new Client(again), b2 = new Client(again);
+  w2.do('resume', { code: saved.code, token: w.seat.token });
+  t.mock.timers.tick(1000);
+  b2.do('resume', { code: saved.code, token: b.seat.token });
+  assert.deepEqual(b2.state.moves, ['e4', 'e5', 'Nf3']);
+  assert.equal(b2.state.clock.b, 299_000); // the host's absence is not charged to the guest
+  b2.move('b8c6');
+  assert.equal(w2.state.moves.length, 4);
 });
 
 test('draw offers: decline, stale accept, agree', () => {

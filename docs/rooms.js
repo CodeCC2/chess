@@ -1,10 +1,13 @@
-// Online game rooms. The server owns the rules, the clocks and the result;
-// clients only send intentions. Transport is any object with send(object).
-import { randomBytes, randomInt } from 'node:crypto';
-import { Chess } from 'chess.js';
+// The referee: owns the rules, the clocks and the result of online games.
+// Players only send intentions. A connection is any object with send(object).
+import { Chess } from './vendor/chess.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no look-alikes (I/1, O/0)
 export const TIME_CONTROLS = ['0+0', '3+2', '5+0', '10+0', '15+10'];
+
+const randomInt = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+export const newCode = () => Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
+const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 const other = (c) => (c === 'w' ? 'b' : 'w');
 
@@ -16,9 +19,9 @@ export class GameError extends Error {
 }
 
 class Room {
-  constructor(code, tc, quick) {
+  constructor(code, tc) {
     const [minutes, inc] = tc.split('+').map(Number);
-    Object.assign(this, { code, tc, quick, inc: inc * 1000, base: minutes * 60_000 });
+    Object.assign(this, { code, tc, inc: inc * 1000, base: minutes * 60_000 });
     this.players = { w: null, b: null };
     this.absence = { w: null, b: null }; // timers running while a player is offline
     this.absentUntil = { w: null, b: null };
@@ -68,8 +71,8 @@ class Room {
 }
 
 export class Lobby {
-  constructor({ forfeitMs = 60_000, idleMs = 10 * 60_000, maxRooms = 5000 } = {}) {
-    Object.assign(this, { forfeitMs, idleMs, maxRooms });
+  constructor({ forfeitMs = 60_000, idleMs = 10 * 60_000 } = {}) {
+    Object.assign(this, { forfeitMs, idleMs });
     this.rooms = new Map();
     this.seats = new Map(); // conn -> { room, color }
   }
@@ -80,7 +83,6 @@ export class Lobby {
     try {
       switch (msg?.t) {
         case 'create': return this.create(conn, msg);
-        case 'quick': return this.quick(conn, msg);
         case 'join': return this.join(conn, msg);
         case 'resume': return this.resume(conn, msg);
         case 'leave': return this.leave(conn);
@@ -99,23 +101,9 @@ export class Lobby {
     }
   }
 
-  create(conn, { tc, color }) {
-    const room = this.open(conn, tc, false);
+  create(conn, { tc, color, code = newCode() }) {
+    const room = this.open(conn, tc, code);
     this.sit(conn, room, ['w', 'b'].includes(color) ? color : 'wb'[randomInt(2)]);
-    this.broadcast(room);
-  }
-
-  quick(conn, { tc }) {
-    this.checkTc(tc);
-    this.leave(conn);
-    for (const room of this.rooms.values()) {
-      const host = room.players.w ?? room.players.b;
-      if (room.quick && !room.started && room.tc === tc && host?.conn) {
-        return this.start(conn, room);
-      }
-    }
-    const room = this.open(conn, tc, true);
-    this.sit(conn, room, 'wb'[randomInt(2)]);
     this.broadcast(room);
   }
 
@@ -238,30 +226,47 @@ export class Lobby {
 
   // ---- internals ----------------------------------------------------------
 
-  checkTc(tc) {
-    if (!TIME_CONTROLS.includes(tc)) throw new GameError('bad_request');
-  }
-
   seat(conn) {
     const seat = this.seats.get(conn);
     if (!seat) throw new GameError('expired');
     return seat;
   }
 
-  open(conn, tc, quick) {
-    this.checkTc(tc);
+  open(conn, tc, code) {
+    if (!TIME_CONTROLS.includes(tc)) throw new GameError('bad_request');
     this.leave(conn);
-    if (this.rooms.size >= this.maxRooms) throw new GameError('server_full');
-    let code;
-    do code = Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
-    while (this.rooms.has(code));
-    const room = new Room(code, tc, quick);
+    const room = new Room(code, tc);
     this.rooms.set(code, room);
     return room;
   }
 
+  // Plain data from which restore() can rebuild the only room of a browser-hosted game.
+  snapshot() {
+    const [room] = this.rooms.values();
+    if (!room) return null;
+    const { code, tc, clock, turnStarted, result, drawOffer, rematch, players } = room;
+    return {
+      code, tc, clock, turnStarted, result, drawOffer, rematch,
+      moves: room.chess.history(),
+      tokens: { w: players.w?.token, b: players.b?.token },
+    };
+  }
+
+  // Everyone starts offline and has to resume. Time the host spent away counts only on
+  // the host's own clock: the guest could not have moved.
+  restore({ moves, tokens, ...saved }, hostColor) {
+    const room = new Room(saved.code, saved.tc);
+    Object.assign(room, saved);
+    for (const m of moves) room.chess.move(m);
+    if (room.chess.turn() !== hostColor) room.turnStarted = Date.now();
+    this.rooms.set(room.code, room);
+    for (const c of ['w', 'b']) if (tokens[c]) room.players[c] = { conn: null, token: tokens[c] };
+    for (const c of ['w', 'b']) if (room.players[c]) this.startAbsence(room, c);
+    this.armFlag(room);
+  }
+
   sit(conn, room, color) {
-    const token = randomBytes(16).toString('hex');
+    const token = newToken();
     room.players[color] = { conn, token };
     this.seats.set(conn, { room, color });
     conn.send({ t: 'seat', code: room.code, token, color });

@@ -1,18 +1,19 @@
 {
   "name": "chess-online",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js",
-    "test": "node --test"
+    "start": "http-server docs -p 3000 -c-1",
+    "test": "node --test",
+    "vendor": "cp node_modules/chess.js/dist/esm/chess.js docs/vendor/chess.js && cp node_modules/chess.js/LICENSE docs/vendor/chess.js.LICENSE && cp node_modules/peerjs/dist/peerjs.min.js docs/vendor/peerjs.min.js && cp node_modules/peerjs/LICENSE docs/vendor/peerjs.LICENSE"
   },
-  "dependencies": {
+  "devDependencies": {
     "chess.js": "^1.4.0",
-    "ws": "^8.23.4"
+    "http-server": "^14.1.1",
+    "peerjs": "^1.5.5"
   }
 }

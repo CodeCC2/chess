@@ -1,4 +1,5 @@
-import { Chess } from '/vendor/chess.js';
+import { Chess } from './vendor/chess.js';
+import { Net } from './net.js';
 import { pieceSvg } from './pieces.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,7 +16,8 @@ const ERRORS = {
   room_full: 'ห้องนี้มีผู้เล่นครบแล้ว',
   own_room: 'นี่คือห้องของคุณเอง ส่งรหัสให้เพื่อนเข้ามาได้เลย',
   expired: 'ห้องนี้ปิดไปแล้ว เริ่มเกมใหม่ได้จากหน้าแรก',
-  server_full: 'ตอนนี้มีคนเล่นเต็มเซิร์ฟเวอร์ ลองใหม่อีกครั้งภายหลัง',
+  network: 'เชื่อมต่อระบบจับคู่ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่',
+  blocked: 'ต่อเข้าเครื่องเพื่อนไม่ได้ ลองสลับ Wi-Fi กับเน็ตมือถือแล้วเข้าใหม่',
   opponent_offline: 'คู่ต่อสู้หลุดการเชื่อมต่อ ยังเริ่มเกมใหม่ไม่ได้',
 };
 
@@ -146,7 +148,7 @@ function afterOfflineMove() {
 }
 
 function askBot() {
-  worker ??= new Worker('/bot.js', { type: 'module' });
+  worker ??= new Worker(new URL('./bot.js', import.meta.url), { type: 'module' });
   const id = ++request;
   const current = game;
   const started = performance.now();
@@ -175,74 +177,62 @@ function undo() {
 
 // ---------- online ----------
 
-let ws = null;
-let retry = 0;
-let retryTimer;
-let pending = null; // first message to send once connected
-const connected = () => ws?.readyState === WebSocket.OPEN;
-const send = (msg) => connected() && ws.send(JSON.stringify(msg));
+const net = new Net({ receive, dropped: hostLost, changed: render });
+const connected = () => net.connected();
+const send = (msg) => net.send(msg);
+const FORFEIT_MS = 60_000;
+let forfeitTimer;
 
-function connect(first) {
-  pending = first;
-  clearTimeout(retryTimer);
-  if (connected()) {
-    send(pending);
-    pending = null;
-    return;
-  }
-  if (ws?.readyState === WebSocket.CONNECTING) return;
-  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-  ws = socket;
-  socket.onopen = () => {
-    retry = 0;
-    if (pending) send(pending);
-    pending = null;
-    render();
-  };
-  socket.onmessage = (e) => ws === socket && receive(JSON.parse(e.data));
-  socket.onclose = () => {
-    if (ws !== socket) return;
-    ws = null;
-    const seat = store.get('seat');
-    const next = pending ?? (seat && { t: 'resume', code: seat.code, token: seat.token });
-    if (!next) return;
-    if (!seat && retry >= 3) {
-      pending = null;
-      retry = 0;
-      show('lobby');
-      return toast('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่');
-    }
-    pending = next;
-    retryTimer = setTimeout(() => connect(pending), Math.min(8000, 500 * 2 ** retry++));
-    render();
-  };
-}
-
-// Leave the online session for good; the socket closes so nothing reconnects.
+// Leave the online session for good.
 function disconnect() {
+  net.stop();
   store.clear('seat');
-  pending = null;
-  clearTimeout(retryTimer);
-  const socket = ws;
-  ws = null;
-  if (socket?.readyState === WebSocket.OPEN) socket.send('{"t":"leave"}');
-  socket?.close();
+  store.clear('host');
+  clearTimeout(forfeitTimer);
 }
 
-function receive(msg) {
+// Guest only: the host's browser, which runs the game, went silent.
+function hostLost() {
+  const seat = store.get('seat');
+  if (!seat || !game?.state) return null;
+  const opponent = other(game.me);
+  if (game.result) {
+    game.state.online[opponent] = false;
+    store.clear('seat');
+    return null;
+  }
+  game.lostAt = performance.now();
+  clearTimeout(forfeitTimer);
+  forfeitTimer = setTimeout(() => {
+    if (!game?.lostAt) return;
+    disconnect();
+    game.lostAt = null;
+    game.state.online[opponent] = false;
+    game.result = { winner: game.me, reason: 'abandoned' };
+    render();
+  }, FORFEIT_MS);
+  return seat;
+}
+
+// Host only: `snapshot` lets a page reload carry on with the same game.
+function receive(msg, snapshot) {
   if (msg.t === 'seat') {
     store.clear('offline');
-    store.set('seat', { code: msg.code, token: msg.token, color: msg.color, quick: store.get('quick') });
+    store.set('seat', { code: msg.code, token: msg.token, color: msg.color, quick: store.get('quick'), host: snapshot !== undefined });
     if (game?.mode === 'online') game = null; // new colour or new game: rebuild from state
   } else if (msg.t === 'state') {
+    if (snapshot) store.set('host', snapshot);
+    clearTimeout(forfeitTimer);
     applyState(msg);
   } else if (msg.t === 'replaced') {
     disconnect();
     toLobby();
     toast('เกมนี้ถูกเปิดในแท็บอื่นแล้ว');
   } else if (msg.t === 'error') {
+    // Two people reached the same waiting opponent: the slower one keeps searching.
+    if (store.get('quick') && !store.get('seat') && ['room_full', 'no_room'].includes(msg.code)) return net.quick(picked('tc'));
     if (ERRORS[msg.code]) toast(ERRORS[msg.code]);
-    if (msg.code === 'expired' || !store.get('seat')) {
+    if (['expired', 'network', 'blocked'].includes(msg.code) || !store.get('seat')) {
       disconnect();
       toLobby();
     }
@@ -271,15 +261,14 @@ function applyState(state) {
   render();
 }
 
-function playOnline(msg) {
-  store.clear('seat');
-  store.set('quick', msg.t === 'quick');
-  retry = 0;
-  $('wait-title').textContent = 'กำลังเชื่อมต่อ…';
+function playOnline(start, quick = false) {
+  disconnect();
+  store.set('quick', quick);
+  $('wait-title').textContent = quick ? 'กำลังหาคู่เล่น…' : 'กำลังเชื่อมต่อ…';
   $('invite').hidden = true;
   $('wait-note').textContent = '';
   show('waiting');
-  connect(msg);
+  start();
 }
 
 // ---------- rendering ----------
@@ -409,7 +398,11 @@ function statusText() {
     if (result.winner === me) return `คุณชนะ: ${byLoser ? 'คู่ต่อสู้' : ''}${why}`;
     return `คุณแพ้: ${why}`;
   }
-  if (mode === 'online' && !connected()) return 'การเชื่อมต่อหลุด กำลังต่อใหม่…';
+  if (mode === 'online' && !connected()) {
+    if (!game.lostAt) return 'การเชื่อมต่อหลุด กำลังต่อใหม่…';
+    const s = Math.max(0, Math.ceil((FORFEIT_MS - (performance.now() - game.lostAt)) / 1000));
+    return `คู่ต่อสู้หลุด ถ้าไม่กลับมาใน ${s} วินาที คุณชนะ`;
+  }
   const forfeit = state?.forfeitIn[other(me)];
   if (forfeit != null) {
     const s = Math.max(0, Math.ceil((forfeit - (performance.now() - game.received)) / 1000));
@@ -538,12 +531,13 @@ function toLobby() {
   show('lobby');
 }
 
-$('quick').onclick = () => playOnline({ t: 'quick', tc: picked('tc') });
-$('create').onclick = () => playOnline({ t: 'create', tc: picked('tc') });
+$('quick').onclick = () => playOnline(() => net.quick(picked('tc')), true);
+$('create').onclick = () => playOnline(() => net.host({ tc: picked('tc') }));
 $('join').onsubmit = (e) => {
   e.preventDefault();
-  playOnline({ t: 'join', code: $('code').value });
+  joinRoom($('code').value);
 };
+const joinRoom = (code) => playOnline(() => net.join(code.trim().toUpperCase()));
 $('bot').onclick = () => {
   const side = picked('side');
   startOffline('bot', { level: picked('level'), me: side === 'random' ? 'wb'[Math.floor(Math.random() * 2)] : side });
@@ -551,12 +545,12 @@ $('bot').onclick = () => {
 $('local').onclick = () => startOffline('local');
 $('cancel').onclick = () => { disconnect(); toLobby(); };
 $('copy').onclick = async () => {
-  const link = `${location.origin}/#${$('room-code').textContent}`;
+  const link = `${location.origin}${location.pathname}#${$('room-code').textContent}`;
   try {
     await navigator.clipboard.writeText(link);
     toast('คัดลอกลิงก์แล้ว ส่งให้เพื่อนได้เลย');
   } catch {
-    prompt('คัดลอกลิงก์นี้ส่งให้เพื่อน', link); // clipboard needs https
+    prompt('คัดลอกลิงก์นี้ส่งให้เพื่อน', link); // clipboard may be blocked
   }
 };
 $('accept').onclick = () => send({ t: 'draw', accept: true });
@@ -590,10 +584,12 @@ function openInvite() {
     toast('จบเกมนี้ก่อน แล้วเปิดลิงก์ชวนอีกครั้ง');
     return true;
   }
-  playOnline({ t: 'join', code });
+  joinRoom(code);
   return true;
 }
 addEventListener('hashchange', openInvite);
+addEventListener('pagehide', () => net.shutdown());
+addEventListener('pageshow', (e) => e.persisted && location.reload());
 
 const offline = store.get('offline');
 if (!openInvite()) {
@@ -602,6 +598,8 @@ if (!openInvite()) {
     show('waiting');
     $('wait-title').textContent = 'กำลังกลับเข้าเกม…';
     $('invite').hidden = true;
-    connect({ t: 'resume', code: seat.code, token: seat.token });
+    const snapshot = store.get('host');
+    if (seat.host && snapshot) net.resumeHost({ seat, snapshot });
+    else net.resumeGuest(seat);
   } else if (offline) startOffline(offline.mode, offline);
 }

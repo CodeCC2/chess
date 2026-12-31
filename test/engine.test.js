@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
-import { Position, bestMove, LEVELS } from '../public/engine.js';
+import { Position, bestMove, LEVELS } from '../docs/engine.js';
 
 function perft(pos, depth) {
   if (!depth) return 1;
