@@ -59,12 +59,22 @@ export function playHero(scene, load3d) {
   reset();
   const css = (name) => parseFloat(getComputedStyle(board).getPropertyValue(name));
   load3d().then(({ Pieces3D }) => {
-    set3d = new Pieces3D({
-      board, tilt: () => css('--tilt'), turn: () => css('--turn'), distance: () => 1000, span: [1.75, 1.35], moveMs: 700,
+    // The player may already be in a game: wait until the lobby is on screen and has a size.
+    const visible = new ResizeObserver(() => {
+      if (!board.offsetParent) return;
+      visible.disconnect();
+      try {
+        set3d = new Pieces3D({
+          board, tilt: () => css('--tilt'), turn: () => css('--turn'), distance: () => 1000, span: [1.75, 1.35], moveMs: 700,
+        });
+      } catch {
+        return; // no WebGL: the flat pieces stay
+      }
+      show3d();
+      scene.classList.add('ready3d');
     });
-    show3d();
-    scene.classList.add('ready3d');
-  }).catch(() => {}); // no WebGL: the flat pieces stay
+    visible.observe(board);
+  }).catch(() => {});
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
     while (ply < 22) step();
     return;
