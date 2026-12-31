@@ -149,22 +149,27 @@ function afterOfflineMove() {
 }
 
 function askBot() {
-  worker ??= new Worker(new URL('./bot.js', import.meta.url), { type: 'module' });
-  const id = ++request;
   const current = game;
   const started = performance.now();
-  const seen = game.chess.history({ verbose: true }).map((m) => m.after);
-  worker.onmessage = ({ data }) => {
+  think(game.level, (move, id) => {
     // Pause a beat so instant replies are still easy to follow.
     setTimeout(() => {
-      if (data.id !== request || game !== current) return;
-      game.chess.move(data.move);
+      if (id !== request || game !== current) return;
+      game.chess.move(move);
       afterOfflineMove();
       render();
     }, Math.max(0, 450 - (performance.now() - started)));
-  };
+  });
+}
+
+// Ask the engine about the current position. Raising `request` cancels the answer.
+function think(level, answer) {
+  worker ??= new Worker(new URL('./bot.js', import.meta.url), { type: 'module' });
+  const id = ++request;
+  const seen = game.chess.history({ verbose: true }).map((m) => m.after);
+  worker.onmessage = ({ data }) => data.id === request && answer(data.move, id);
   worker.onerror = () => toast('บอทโหลดไม่สำเร็จ ลองรีเฟรชหน้านี้');
-  worker.postMessage({ id, fen: game.chess.fen(), level: game.level, seen });
+  worker.postMessage({ id, fen: game.chess.fen(), level, seen });
 }
 
 function undo() {
@@ -272,6 +277,63 @@ function playOnline(start, quick = false) {
   start();
 }
 
+// ---------- move helper: only for the player who opened the room ----------
+
+let hint = null; // { fen, move }, move is null while the engine is thinking
+
+// Quick matches have no room owner, so neither side gets the helper there.
+function ownsRoom() {
+  const seat = store.get('seat');
+  return game.mode === 'online' && Boolean(seat?.host && !seat.quick);
+}
+
+function updateHint() {
+  const enabled = ownsRoom() && game.state.assist === game.me;
+  const active = enabled && canMove();
+  const fen = game.chess.fen();
+  if (!active) {
+    if (hint) request++;
+    hint = null;
+  } else if (hint?.fen !== fen) {
+    hint = { fen, move: null };
+    think('hard', (move) => {
+      hint = { fen, move };
+      render();
+    });
+  }
+  // The owner's line always takes up space, so the buttons below never move under the pointer.
+  $('hint').hidden = !ownsRoom() || Boolean(game.result);
+  $('arrow').toggleAttribute('hidden', !hint?.move);
+  if (!hint) {
+    $('hint').textContent = enabled ? 'ตัวช่วยจะบอกเมื่อถึงตาคุณ' : 'ตัวช่วยเดินปิดอยู่';
+    return;
+  }
+  if (!hint.move) {
+    $('hint').textContent = 'ตัวช่วยกำลังคิด…';
+    return;
+  }
+  const { from, to, promotion } = hint.move;
+  $('hint').textContent = `ตัวช่วยแนะนำ: ${PIECE[game.chess.get(from).type]} ${from} ไป ${to}` +
+    (promotion ? ` เลื่อนเป็น${PIECE[promotion]}` : '');
+  $('arrow').firstElementChild.setAttribute('d', arrowPath(from, to));
+}
+
+// Outline of an arrow between two square centres, in board units (8 x 8).
+function arrowPath(from, to) {
+  const centre = (sq) => {
+    const x = 'abcdefgh'.indexOf(sq[0]) + 0.5;
+    const y = 8.5 - sq[1];
+    return game.bottom === 'w' ? [x, y] : [8 - x, 8 - y];
+  };
+  const [x1, y1] = centre(from);
+  const [x2, y2] = centre(to);
+  const length = Math.hypot(x2 - x1, y2 - y1);
+  const [ux, uy] = [(x2 - x1) / length, (y2 - y1) / length];
+  const at = (along, side) => `${(x1 + ux * along - uy * side).toFixed(3)} ${(y1 + uy * along + ux * side).toFixed(3)}`;
+  const neck = length - 0.42;
+  return `M${at(0.3, 0.07)}L${at(neck, 0.07)}L${at(neck, 0.23)}L${at(length, 0)}L${at(neck, -0.23)}L${at(neck, -0.07)}L${at(0.3, -0.07)}z`;
+}
+
 // ---------- rendering ----------
 
 function render() {
@@ -279,6 +341,7 @@ function render() {
   renderBoard();
   renderPlayers();
   renderPanel();
+  updateHint();
 }
 
 function kingSquare(chess) {
@@ -364,6 +427,7 @@ function renderPlayers() {
     const el = $(id);
     el.querySelector('.avatar').innerHTML = pieceSvg(color, 'k');
     el.querySelector('b').textContent = playerName(color);
+    el.querySelector('.tag').hidden = game.state?.assist !== color;
     const taken = history.filter((m) => m.color === color && m.captured).map((m) => m.captured);
     taken.sort((a, b) => VALUES[a] - VALUES[b]);
     const lead = material[color] - material[other(color)];
@@ -435,6 +499,8 @@ function renderPanel() {
   $('draw').hidden = $('resign').hidden = !online || Boolean(result);
   $('draw').disabled = online && state.drawOffer !== null;
   $('draw').textContent = online && state.drawOffer === me ? 'ขอเสมอแล้ว' : 'ขอเสมอ';
+  $('assist').hidden = !ownsRoom() || Boolean(result);
+  $('assist').textContent = online && state.assist === me ? 'ปิดตัวช่วยเดิน' : 'เปิดตัวช่วยเดิน';
   $('undo').hidden = online;
   // The bot opens when you are black, so its first move alone cannot be taken back.
   $('undo').disabled = moves.length < (mode === 'bot' && me === 'b' ? 2 : 1);
@@ -572,6 +638,7 @@ $('draw').onclick = () => send({ t: 'draw' });
 $('resign').onclick = async () => {
   if (await askConfirm('ยอมแพ้เกมนี้ใช่ไหม?', 'ยอมแพ้')) send({ t: 'resign' });
 };
+$('assist').onclick = () => send({ t: 'assist', on: game.state.assist !== game.me });
 $('undo').onclick = undo;
 $('flip').onclick = () => { game.bottom = other(game.bottom); render(); };
 $('rematch').onclick = () => {

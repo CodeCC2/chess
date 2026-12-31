@@ -25,6 +25,7 @@ class Room {
     this.players = { w: null, b: null };
     this.absence = { w: null, b: null }; // timers running while a player is offline
     this.absentUntil = { w: null, b: null };
+    this.assist = null; // colour of the player with the move helper switched on
     this.reset();
   }
 
@@ -66,6 +67,7 @@ class Room {
       result: this.result,
       drawOffer: this.drawOffer,
       rematch: this.rematch,
+      assist: this.assist,
     };
   }
 }
@@ -90,6 +92,7 @@ export class Lobby {
         case 'resign': return this.resign(conn);
         case 'draw': return this.draw(conn, msg);
         case 'rematch': return this.rematch(conn);
+        case 'assist': return this.assist(conn, msg);
         default: throw new GameError('bad_request');
       }
     } catch (err) {
@@ -186,6 +189,7 @@ export class Lobby {
       const { w, b } = room.players;
       if (!w.conn || !b.conn) throw new GameError('opponent_offline');
       room.players = { w: b, b: w };
+      if (room.assist) room.assist = other(room.assist);
       for (const c of ['w', 'b']) {
         this.clearAbsence(room, c);
         const p = room.players[c];
@@ -197,6 +201,14 @@ export class Lobby {
     } else {
       room.rematch = color;
     }
+    this.broadcast(room);
+  }
+
+  // Only the host's own page can send this (net.js drops it from guests). The state
+  // tells both players, so the opponent always knows help is on.
+  assist(conn, { on }) {
+    const { room, color } = this.seat(conn);
+    room.assist = on ? color : null;
     this.broadcast(room);
   }
 
@@ -244,9 +256,9 @@ export class Lobby {
   snapshot() {
     const [room] = this.rooms.values();
     if (!room) return null;
-    const { code, tc, clock, turnStarted, result, drawOffer, rematch, players } = room;
+    const { code, tc, clock, turnStarted, result, drawOffer, rematch, assist, players } = room;
     return {
-      code, tc, clock, turnStarted, result, drawOffer, rematch,
+      code, tc, clock, turnStarted, result, drawOffer, rematch, assist,
       moves: room.chess.history(),
       tokens: { w: players.w?.token, b: players.b?.token },
     };

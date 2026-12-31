@@ -86,12 +86,16 @@
 
 <main id="game" hidden>
   <div class="table">
-    <div class="player" id="top"><i class="avatar"></i><b></b><span class="taken"></span><time></time></div>
-    <div class="framed" id="frame"><div id="board" role="group" aria-label="กระดานหมากรุก"></div></div>
-    <div class="player" id="bottom"><i class="avatar"></i><b></b><span class="taken"></span><time></time></div>
+    <div class="player" id="top"><i class="avatar"></i><b></b><small class="tag" hidden>ใช้ตัวช่วย</small><span class="taken"></span><time></time></div>
+    <div class="framed" id="frame">
+      <div id="board" role="group" aria-label="กระดานหมากรุก"></div>
+      <svg id="arrow" viewBox="0 0 8 8" aria-hidden="true" hidden><path/></svg>
+    </div>
+    <div class="player" id="bottom"><i class="avatar"></i><b></b><small class="tag" hidden>ใช้ตัวช่วย</small><span class="taken"></span><time></time></div>
   </div>
   <aside>
     <p id="status" role="status"></p>
+    <p id="hint" role="status" hidden></p>
     <div id="offer" class="row" hidden>
       <span>คู่ต่อสู้ขอเสมอ</span>
       <button class="primary" id="accept">ตกลงเสมอ</button>
@@ -103,6 +107,7 @@
       <button id="undo">ถอยตาเดิน</button>
       <button id="draw">ขอเสมอ</button>
       <button id="resign">ยอมแพ้</button>
+      <button id="assist"></button>
       <button id="flip">กลับกระดาน</button>
       <button id="exit">กลับหน้าแรก</button>
     </div>

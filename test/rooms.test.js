@@ -132,3 +132,17 @@ test('reconnects with the token, forfeits after the grace period', (t) => {
   t.mock.timers.tick(700_000);
   assert.equal(lobby.rooms.size, 0);
 });
+
+test('move helper is visible to both, follows its owner and survives a restore', () => {
+  const { lobby, w, b } = pair();
+  w.do('assist', { on: true });
+  assert.equal(b.state.assist, 'w');
+  assert.equal(lobby.snapshot().assist, 'w');
+  w.do('resign');
+  w.do('rematch');
+  b.do('rematch');
+  assert.equal(w.seat.color, 'b');
+  assert.equal(b.state.assist, 'b');
+  w.do('assist', { on: false });
+  assert.equal(b.state.assist, null);
+});
