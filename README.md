@@ -13,6 +13,8 @@
 
 Settings → Pages → Source: **Deploy from a branch** → เลือก branch และโฟลเดอร์ **/docs** → Save
 
+ถ้าเลือก / (root) ก็ใช้ได้ `index.html` ที่ root จะพาไปที่ `docs/` ให้เอง
+
 ## โหมดออนไลน์ทำงานอย่างไร
 
 ไม่มีเซิร์ฟเวอร์เกม เบราว์เซอร์ของสองฝั่งต่อหากันโดยตรงด้วย WebRTC
