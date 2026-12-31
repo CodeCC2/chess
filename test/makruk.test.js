@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Position, Search, bestMove, moveName } from '../docs/makruk-engine.js';
+import { Position, bestMove, moveName } from '../docs/makruk-engine.js';
 import { Makruk } from '../docs/makruk.js';
+import { Search } from '../docs/search.js';
 import { newGame, outcome } from '../docs/variants.js';
 
 const perft = (p, depth) => {
@@ -113,7 +114,7 @@ test('makruk bot: takes a mate in one and has no move when the game is over', ()
 test('makruk bot: mates a bare king with a rook before the count of 16 runs out', () => {
   const pos = new Position('3k4/8/8/3K4/8/8/8/7R w');
   const search = new Search();
-  while (pos.legalMoves().length && !pos.countedOut()) pos.make(search.think(pos, { ms: 150 }).move);
+  while (pos.legalMoves().length && !pos.expired()) pos.make(search.think(pos, { ms: 150 }).move);
   assert.ok(pos.inCheck() && !pos.legalMoves().length, pos.fen());
 });
 
@@ -128,7 +129,7 @@ test('makruk bot: replies in time even at the highest level', () => {
 test('makruk bot: hard beats easy', () => {
   const pos = new Position();
   const played = [];
-  while (pos.legalMoves().length && !pos.countedOut() && played.length < 160) {
+  while (pos.legalMoves().length && !pos.expired() && played.length < 160) {
     const m = pos.side === 0 ? bestMove(played, 'hard') : bestMove(played, 'easy');
     const move = pos.legalMoves().find((x) => moveName(x) === m.from + m.to);
     played.push(moveName(move));

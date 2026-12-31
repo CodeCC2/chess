@@ -1,7 +1,9 @@
 // Web Worker: keeps the page responsive while the engine thinks.
-import { bestMove } from './engine.js';
-import { bestMove as bestMakrukMove } from './makruk-engine.js';
+import * as chess from './engine.js';
+import * as makruk from './makruk-engine.js';
 
-onmessage = ({ data: { id, variant, moves, fen, level, seen } }) => {
-  postMessage({ id, move: variant === 'makruk' ? bestMakrukMove(moves, level) : bestMove(fen, level, seen) });
+const engines = { chess, makruk };
+
+onmessage = ({ data: { id, variant, moves, level } }) => {
+  postMessage({ id, move: engines[variant].bestMove(moves, level) });
 };

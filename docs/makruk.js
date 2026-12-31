@@ -2,7 +2,8 @@
 // written as "e3e4" in history(), which move() also accepts.
 //
 // Pieces: k khun, m met, s khon, n ma, r ruea, p bia, f bia ngai (promoted pawn).
-import { LETTERS, Position, START, fromOf, moveName, parseSquare, squareName, toOf } from './makruk-engine.js';
+import { LETTERS, Position, START, moveName } from './makruk-engine.js';
+import { fromOf, parseSquare, squareName, toOf } from './search.js';
 
 const COLORS = 'wb';
 
@@ -90,7 +91,7 @@ export class Makruk {
   }
 
   isInsufficientMaterial() {
-    return this.#pos.bothBare();
+    return this.#pos.dead();
   }
 
   isThreefoldRepetition() {
@@ -99,7 +100,7 @@ export class Makruk {
 
   /** The count (nap sak) ran out before mate. */
   isCountedOut() {
-    return this.#pos.countedOut();
+    return this.#pos.expired();
   }
 
   /**

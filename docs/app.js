@@ -167,10 +167,10 @@ function askBot() {
 function think(level, answer) {
   worker ??= new Worker(new URL('./bot.js', import.meta.url), { type: 'module' });
   const id = ++request;
-  const seen = game.chess.history({ verbose: true }).map((m) => m.after);
+  const moves = game.chess.history({ verbose: true }).map((m) => m.from + m.to + (game.variant === 'chess' && m.promotion || ''));
   worker.onmessage = ({ data }) => data.id === request && answer(data.move, id);
   worker.onerror = () => toast('บอทโหลดไม่สำเร็จ ลองรีเฟรชหน้านี้');
-  worker.postMessage({ id, variant: game.variant, moves: game.chess.history(), fen: game.chess.fen(), level, seen });
+  worker.postMessage({ id, variant: game.variant, moves, level });
 }
 
 function undo() {
