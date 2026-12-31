@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1d2140">
+<title>หมากรุกออนไลน์</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="lobby">
+  <header>
+    <h1>หมากรุก<span>ออนไลน์</span></h1>
+    <p>ไม่ต้องสมัครสมาชิก เลือกวิธีเล่นแล้วเริ่มได้เลย</p>
+  </header>
+
+  <section class="panel" id="online-panel">
+    <h2>เล่นกับคนออนไลน์</h2>
+    <fieldset class="chips">
+      <legend>เวลาต่อคน</legend>
+      <label><input type="radio" name="tc" value="0+0"><span>ไม่จับเวลา</span></label>
+      <label><input type="radio" name="tc" value="3+2"><span>3 นาที +2 วิ</span></label>
+      <label><input type="radio" name="tc" value="5+0"><span>5 นาที</span></label>
+      <label><input type="radio" name="tc" value="10+0" checked><span>10 นาที</span></label>
+      <label><input type="radio" name="tc" value="15+10"><span>15 นาที +10 วิ</span></label>
+    </fieldset>
+    <div class="row">
+      <button class="primary" id="quick">หาคู่เล่นทันที</button>
+      <button id="create">สร้างห้องชวนเพื่อน</button>
+    </div>
+    <form id="join" class="row">
+      <label for="code">มีรหัสห้องแล้ว?</label>
+      <input id="code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="รหัส 6 ตัว" required>
+      <button>เข้าห้อง</button>
+    </form>
+  </section>
+
+  <div class="pair">
+    <section class="panel">
+      <h2>เล่นกับบอท</h2>
+      <fieldset class="chips">
+        <legend>ระดับ</legend>
+        <label><input type="radio" name="level" value="easy"><span>ง่าย</span></label>
+        <label><input type="radio" name="level" value="medium" checked><span>กลาง</span></label>
+        <label><input type="radio" name="level" value="hard"><span>ยาก</span></label>
+        <label><input type="radio" name="level" value="expert"><span>ยากมาก</span></label>
+      </fieldset>
+      <fieldset class="chips">
+        <legend>คุณเล่นฝั่ง</legend>
+        <label><input type="radio" name="side" value="w" checked><span>ขาว</span></label>
+        <label><input type="radio" name="side" value="b"><span>ดำ</span></label>
+        <label><input type="radio" name="side" value="random"><span>สุ่ม</span></label>
+      </fieldset>
+      <button class="primary" id="bot">เริ่มเล่นกับบอท</button>
+    </section>
+    <section class="panel">
+      <h2>เล่น 2 คนเครื่องเดียว</h2>
+      <p>ผลัดกันเดินบนจอเดียวกัน ฝั่งขาวอยู่ด้านล่าง</p>
+      <button class="primary" id="local">เริ่มเล่น 2 คน</button>
+    </section>
+  </div>
+</main>
+
+<main id="waiting" hidden>
+  <section class="panel">
+    <h2 id="wait-title"></h2>
+    <div id="invite">
+      <p>ส่งลิงก์หรือรหัสนี้ให้เพื่อน เกมจะเริ่มเมื่อเพื่อนเข้ามา</p>
+      <output id="room-code"></output>
+      <button class="primary" id="copy">คัดลอกลิงก์ชวน</button>
+    </div>
+    <p id="wait-note"></p>
+    <button id="cancel">ยกเลิก</button>
+  </section>
+</main>
+
+<main id="game" hidden>
+  <div class="table">
+    <div class="player" id="top"><b></b><span class="taken"></span><time></time></div>
+    <div id="board" role="group" aria-label="กระดานหมากรุก"></div>
+    <div class="player" id="bottom"><b></b><span class="taken"></span><time></time></div>
+  </div>
+  <aside>
+    <p id="status" role="status"></p>
+    <div id="offer" class="row" hidden>
+      <span>คู่ต่อสู้ขอเสมอ</span>
+      <button class="primary" id="accept">ตกลงเสมอ</button>
+      <button id="decline">ไม่รับ</button>
+    </div>
+    <ol id="moves" aria-label="รายการตาเดิน"></ol>
+    <div class="row controls">
+      <button id="rematch" class="primary"></button>
+      <button id="undo">ถอยตาเดิน</button>
+      <button id="draw">ขอเสมอ</button>
+      <button id="resign">ยอมแพ้</button>
+      <button id="flip">กลับกระดาน</button>
+      <button id="exit">กลับหน้าแรก</button>
+    </div>
+  </aside>
+</main>
+
+<dialog id="promotion" aria-label="เลือกตัวหมากที่จะเลื่อนขั้น"></dialog>
+<dialog id="confirm">
+  <p></p>
+  <div class="row"><button class="primary" value="yes"></button><button value="no">เล่นต่อ</button></div>
+</dialog>
+<div id="toast" role="alert" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,607 @@
+import { Chess } from '/vendor/chess.js';
+import { pieceSvg } from './pieces.js';
+
+const $ = (id) => document.getElementById(id);
+const other = (c) => (c === 'w' ? 'b' : 'w');
+const SIDE = { w: 'ขาว', b: 'ดำ' };
+const LEVEL = { easy: 'ง่าย', medium: 'กลาง', hard: 'ยาก', expert: 'ยากมาก' };
+const PIECE = { p: 'เบี้ย', n: 'ม้า', b: 'บิชอป', r: 'เรือ', q: 'ควีน', k: 'คิง' };
+const REASON = {
+  checkmate: 'รุกฆาต', stalemate: 'อับ (ไม่มีตาเดิน)', material: 'ตัวหมากไม่พอรุกฆาต', repetition: 'ตำแหน่งซ้ำ 3 ครั้ง',
+  fifty: 'ครบกฎ 50 ตา', agreement: 'ตกลงกัน', resign: 'ยอมแพ้', timeout: 'หมดเวลา', left: 'ออกจากเกม', abandoned: 'ขาดการเชื่อมต่อ',
+};
+const ERRORS = {
+  no_room: 'ไม่พบห้องนี้ ตรวจรหัสอีกครั้ง หรือให้เพื่อนสร้างห้องใหม่',
+  room_full: 'ห้องนี้มีผู้เล่นครบแล้ว',
+  own_room: 'นี่คือห้องของคุณเอง ส่งรหัสให้เพื่อนเข้ามาได้เลย',
+  expired: 'ห้องนี้ปิดไปแล้ว เริ่มเกมใหม่ได้จากหน้าแรก',
+  server_full: 'ตอนนี้มีคนเล่นเต็มเซิร์ฟเวอร์ ลองใหม่อีกครั้งภายหลัง',
+  opponent_offline: 'คู่ต่อสู้หลุดการเชื่อมต่อ ยังเริ่มเกมใหม่ไม่ได้',
+};
+
+// mode: 'online' | 'bot' | 'local'. `bottom` is the colour shown at the bottom.
+let game = null;
+let selected = null;
+let drag = null;
+
+// ---------- small helpers ----------
+
+function show(screen) {
+  for (const id of ['lobby', 'waiting', 'game']) $(id).hidden = id !== screen;
+}
+
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($('toast').hidden = true), 4500);
+}
+
+const store = {
+  get: (key) => JSON.parse(sessionStorage.getItem(key) ?? 'null'),
+  set: (key, value) => sessionStorage.setItem(key, JSON.stringify(value)),
+  clear: (key) => sessionStorage.removeItem(key),
+};
+
+function askConfirm(text, yes) {
+  const dlg = $('confirm');
+  dlg.querySelector('p').textContent = text;
+  dlg.querySelector('[value=yes]').textContent = yes;
+  dlg.returnValue = 'no';
+  dlg.showModal();
+  return new Promise((done) => dlg.addEventListener('close', () => done(dlg.returnValue === 'yes'), { once: true }));
+}
+$('confirm').addEventListener('click', (e) => e.target.value && $('confirm').close(e.target.value));
+
+let audio;
+function click(capture) {
+  try {
+    audio ??= new AudioContext();
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.type = 'triangle';
+    osc.frequency.value = capture ? 170 : 260;
+    gain.gain.setValueAtTime(0.25, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.09);
+    osc.connect(gain).connect(audio.destination);
+    osc.start();
+    osc.stop(audio.currentTime + 0.1);
+  } catch { /* sound is optional */ }
+}
+
+// ---------- game state ----------
+
+function localResult(chess) {
+  if (chess.isCheckmate()) return { winner: other(chess.turn()), reason: 'checkmate' };
+  if (chess.isStalemate()) return { winner: null, reason: 'stalemate' };
+  if (chess.isInsufficientMaterial()) return { winner: null, reason: 'material' };
+  if (chess.isThreefoldRepetition()) return { winner: null, reason: 'repetition' };
+  if (chess.isDrawByFiftyMoves()) return { winner: null, reason: 'fifty' };
+  return null;
+}
+
+function canMove() {
+  if (!game || game.result) return false;
+  if (game.mode === 'local') return true;
+  if (game.mode === 'online' && !connected()) return false;
+  return game.chess.turn() === game.me;
+}
+
+async function tryMove(from, to) {
+  const { chess } = game;
+  const options = chess.moves({ square: from, verbose: true }).filter((m) => m.to === to);
+  if (!options.length) return false;
+  let promotion;
+  if (options[0].promotion) {
+    const current = game;
+    const ply = chess.history().length;
+    promotion = await choosePromotion(chess.turn());
+    // The game may have ended or changed while the dialog was open.
+    if (!promotion || game !== current || game.chess.history().length !== ply || !canMove()) return false;
+  }
+  game.chess.move({ from, to, promotion });
+  if (game.mode === 'online') {
+    const now = performance.now();
+    if (game.state.clock) game.state.clock[game.me] -= now - game.received; // stop our clock until the server confirms
+    game.received = now;
+    send({ t: 'move', from, to, promotion });
+  } else afterOfflineMove();
+  render();
+  return true;
+}
+
+function choosePromotion(color) {
+  const dlg = $('promotion');
+  dlg.innerHTML = ['q', 'r', 'b', 'n']
+    .map((t) => `<button value="${t}" aria-label="${PIECE[t]}">${pieceSvg(color, t)}</button>`).join('');
+  dlg.returnValue = '';
+  dlg.showModal();
+  return new Promise((done) => dlg.addEventListener('close', () => done(dlg.returnValue), { once: true }));
+}
+$('promotion').addEventListener('click', (e) => {
+  const button = e.target.closest('button');
+  $('promotion').close(button ? button.value : '');
+});
+
+// ---------- bot and two players on one device ----------
+
+let worker;
+let request = 0;
+
+function startOffline(mode, { level, me = 'w', moves = [] } = {}) {
+  const chess = new Chess();
+  for (const m of moves) chess.move(m);
+  game = { mode, level, me, bottom: me, chess, result: null };
+  selected = null;
+  show('game');
+  afterOfflineMove();
+  render();
+}
+
+function afterOfflineMove() {
+  game.result = localResult(game.chess);
+  store.set('offline', { mode: game.mode, level: game.level, me: game.me, moves: game.chess.history() });
+  if (game.mode === 'bot' && !game.result && game.chess.turn() !== game.me) askBot();
+}
+
+function askBot() {
+  worker ??= new Worker('/bot.js', { type: 'module' });
+  const id = ++request;
+  const current = game;
+  const started = performance.now();
+  const seen = game.chess.history({ verbose: true }).map((m) => m.after);
+  worker.onmessage = ({ data }) => {
+    // Pause a beat so instant replies are still easy to follow.
+    setTimeout(() => {
+      if (data.id !== request || game !== current) return;
+      game.chess.move(data.move);
+      afterOfflineMove();
+      render();
+    }, Math.max(0, 450 - (performance.now() - started)));
+  };
+  worker.onerror = () => toast('บอทโหลดไม่สำเร็จ ลองรีเฟรชหน้านี้');
+  worker.postMessage({ id, fen: game.chess.fen(), level: game.level, seen });
+}
+
+function undo() {
+  request++; // drop any answer the bot is still working on
+  game.chess.undo();
+  if (game.mode === 'bot' && game.chess.turn() !== game.me) game.chess.undo();
+  selected = null;
+  afterOfflineMove();
+  render();
+}
+
+// ---------- online ----------
+
+let ws = null;
+let retry = 0;
+let retryTimer;
+let pending = null; // first message to send once connected
+const connected = () => ws?.readyState === WebSocket.OPEN;
+const send = (msg) => connected() && ws.send(JSON.stringify(msg));
+
+function connect(first) {
+  pending = first;
+  clearTimeout(retryTimer);
+  if (connected()) {
+    send(pending);
+    pending = null;
+    return;
+  }
+  if (ws?.readyState === WebSocket.CONNECTING) return;
+  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  ws = socket;
+  socket.onopen = () => {
+    retry = 0;
+    if (pending) send(pending);
+    pending = null;
+    render();
+  };
+  socket.onmessage = (e) => ws === socket && receive(JSON.parse(e.data));
+  socket.onclose = () => {
+    if (ws !== socket) return;
+    ws = null;
+    const seat = store.get('seat');
+    const next = pending ?? (seat && { t: 'resume', code: seat.code, token: seat.token });
+    if (!next) return;
+    if (!seat && retry >= 3) {
+      pending = null;
+      retry = 0;
+      show('lobby');
+      return toast('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่');
+    }
+    pending = next;
+    retryTimer = setTimeout(() => connect(pending), Math.min(8000, 500 * 2 ** retry++));
+    render();
+  };
+}
+
+// Leave the online session for good; the socket closes so nothing reconnects.
+function disconnect() {
+  store.clear('seat');
+  pending = null;
+  clearTimeout(retryTimer);
+  const socket = ws;
+  ws = null;
+  if (socket?.readyState === WebSocket.OPEN) socket.send('{"t":"leave"}');
+  socket?.close();
+}
+
+function receive(msg) {
+  if (msg.t === 'seat') {
+    store.clear('offline');
+    store.set('seat', { code: msg.code, token: msg.token, color: msg.color, quick: store.get('quick') });
+    if (game?.mode === 'online') game = null; // new colour or new game: rebuild from state
+  } else if (msg.t === 'state') {
+    applyState(msg);
+  } else if (msg.t === 'replaced') {
+    disconnect();
+    toLobby();
+    toast('เกมนี้ถูกเปิดในแท็บอื่นแล้ว');
+  } else if (msg.t === 'error') {
+    if (ERRORS[msg.code]) toast(ERRORS[msg.code]);
+    if (msg.code === 'expired' || !store.get('seat')) {
+      disconnect();
+      toLobby();
+    }
+  }
+}
+
+function applyState(state) {
+  const seat = store.get('seat');
+  if (!seat) return;
+  if (!state.started && !state.result) {
+    $('wait-title').textContent = seat.quick ? 'กำลังหาคู่เล่น…' : 'รอเพื่อนเข้าห้อง';
+    $('invite').hidden = Boolean(seat.quick);
+    $('room-code').textContent = state.code;
+    $('wait-note').textContent = seat.quick ? 'เกมจะเริ่มทันทีที่มีคนเลือกเวลาเดียวกัน' : '';
+    return show('waiting');
+  }
+  const fresh = game?.mode !== 'online';
+  const chess = new Chess();
+  for (const m of state.moves) chess.move(m);
+  game = {
+    mode: 'online', me: seat.color, bottom: fresh ? seat.color : game.bottom,
+    chess, result: state.result, state, received: performance.now(),
+  };
+  if (fresh || chess.turn() !== game.me) selected = null;
+  show('game');
+  render();
+}
+
+function playOnline(msg) {
+  store.clear('seat');
+  store.set('quick', msg.t === 'quick');
+  retry = 0;
+  $('wait-title').textContent = 'กำลังเชื่อมต่อ…';
+  $('invite').hidden = true;
+  $('wait-note').textContent = '';
+  show('waiting');
+  connect(msg);
+}
+
+// ---------- rendering ----------
+
+function render() {
+  if (!game || $('game').hidden) return;
+  renderBoard();
+  renderPlayers();
+  renderPanel();
+}
+
+function kingSquare(chess) {
+  return chess.isCheck() ? chess.findPiece({ type: 'k', color: chess.turn() })[0] : null;
+}
+
+function buildBoard() {
+  const files = [...'abcdefgh'];
+  const ranks = [8, 7, 6, 5, 4, 3, 2, 1];
+  if (game.bottom === 'b') { files.reverse(); ranks.reverse(); }
+  $('board').innerHTML = ranks.flatMap((r, y) => files.map((f, x) => {
+    const dark = ('abcdefgh'.indexOf(f) + r) % 2 === 1;
+    return `<button class="sq${dark ? ' dark' : ''}" data-sq="${f}${r}">` +
+      `<span class="slot"></span>${x === 0 ? `<small class="rank">${r}</small>` : ''}${y === 7 ? `<small class="file">${f}</small>` : ''}</button>`;
+  })).join('');
+}
+
+let shown = { ply: 0, bottom: null };
+function renderBoard() {
+  endDrag();
+  const { chess, bottom } = game;
+  if (shown.bottom !== bottom || !$('board').firstChild) buildBoard();
+  const history = chess.history({ verbose: true });
+  const last = history.at(-1);
+  const targets = selected ? chess.moves({ square: selected, verbose: true }).map((m) => m.to) : [];
+  const check = kingSquare(chess);
+  const movable = canMove();
+  for (const el of $('board').children) {
+    const sq = el.dataset.sq;
+    const p = chess.get(sq);
+    const slot = el.querySelector('.slot');
+    const id = p ? p.color + p.type : '';
+    if (slot.dataset.piece !== id) {
+      slot.dataset.piece = id;
+      slot.innerHTML = p ? pieceSvg(p.color, p.type) : '';
+    }
+    el.classList.toggle('last', sq === last?.from || sq === last?.to);
+    el.classList.toggle('check', sq === check);
+    el.classList.toggle('selected', sq === selected);
+    el.classList.toggle('target', targets.includes(sq));
+    el.classList.toggle('occupied', Boolean(p));
+    el.classList.toggle('mine', movable && p?.color === chess.turn());
+    el.setAttribute('aria-label', p ? `${sq} ${PIECE[p.type]}${SIDE[p.color]}` : sq);
+  }
+  if (last && shown.ply === history.length - 1) {
+    if (dropped !== last.to) slide(last.from, last.to);
+    click(last.captured);
+  }
+  dropped = null;
+  shown = { ply: history.length, bottom };
+}
+
+let dropped = null; // square a piece was dropped on by hand: no slide animation needed
+const squareEl = (sq) => $('board').querySelector(`[data-sq=${sq}]`);
+function slide(from, to) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const a = squareEl(from).getBoundingClientRect();
+  const b = squareEl(to).getBoundingClientRect();
+  const el = squareEl(to);
+  el.style.zIndex = 2;
+  const anim = el.querySelector('.piece').animate(
+    [{ transform: `translate(${a.x - b.x}px, ${a.y - b.y}px)` }, { transform: 'none' }],
+    { duration: 160, easing: 'ease-out' },
+  );
+  anim.onfinish = anim.oncancel = () => (el.style.zIndex = '');
+}
+
+function playerName(color) {
+  if (game.mode === 'local') return `ฝ่าย${SIDE[color]}`;
+  if (color === game.me) return `คุณ (${SIDE[color]})`;
+  if (game.mode === 'bot') return `บอทระดับ${LEVEL[game.level]} (${SIDE[color]})`;
+  return `คู่ต่อสู้ (${SIDE[color]})`;
+}
+
+const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+function renderPlayers() {
+  const history = game.chess.history({ verbose: true });
+  const material = { w: 0, b: 0 };
+  for (const p of game.chess.board().flat()) if (p) material[p.color] += VALUES[p.type] ?? 0;
+  for (const [id, color] of [['top', other(game.bottom)], ['bottom', game.bottom]]) {
+    const el = $(id);
+    el.querySelector('b').textContent = playerName(color);
+    const taken = history.filter((m) => m.color === color && m.captured).map((m) => m.captured);
+    taken.sort((a, b) => VALUES[a] - VALUES[b]);
+    const lead = material[color] - material[other(color)];
+    el.querySelector('.taken').innerHTML =
+      taken.map((t) => pieceSvg(other(color), t)).join('') + (lead > 0 ? `<i>+${lead}</i>` : '');
+    el.classList.toggle('active', !game.result && game.chess.turn() === color);
+    el.classList.toggle('away', game.mode === 'online' && !game.result && !game.state.online[color]);
+  }
+  renderClocks();
+}
+
+function renderClocks() {
+  if (!game || $('game').hidden) return;
+  const elapsed = performance.now() - (game.received ?? 0);
+  for (const [id, color] of [['top', other(game.bottom)], ['bottom', game.bottom]]) {
+    const clock = game.state?.clock;
+    const el = $(id);
+    if (!clock) { el.querySelector('time').textContent = ''; continue; }
+    const running = !game.result && game.chess.turn() === color;
+    const ms = Math.max(0, clock[color] - (running ? elapsed : 0));
+    const s = Math.ceil(ms / 1000);
+    el.querySelector('time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    el.classList.toggle('low', ms < 20_000);
+  }
+  if (game.mode === 'online') $('status').textContent = statusText();
+}
+setInterval(renderClocks, 250);
+
+function statusText() {
+  const { chess, result, mode, me, state } = game;
+  if (result) {
+    const why = REASON[result.reason];
+    if (!result.winner) return `เสมอ: ${why}`;
+    if (mode === 'local') return `ฝ่าย${SIDE[result.winner]}ชนะ: ${why}`;
+    const byLoser = ['resign', 'timeout', 'left', 'abandoned'].includes(result.reason);
+    if (result.winner === me) return `คุณชนะ: ${byLoser ? 'คู่ต่อสู้' : ''}${why}`;
+    return `คุณแพ้: ${why}`;
+  }
+  if (mode === 'online' && !connected()) return 'การเชื่อมต่อหลุด กำลังต่อใหม่…';
+  const forfeit = state?.forfeitIn[other(me)];
+  if (forfeit != null) {
+    const s = Math.max(0, Math.ceil((forfeit - (performance.now() - game.received)) / 1000));
+    return `คู่ต่อสู้หลุด ถ้าไม่กลับมาใน ${s} วินาที คุณชนะ`;
+  }
+  const check = chess.isCheck() ? ' (ถูกรุก)' : '';
+  if (mode === 'local') return `ตาของฝ่าย${SIDE[chess.turn()]}${check}`;
+  if (chess.turn() === me) return `ตาของคุณ${check}`;
+  return mode === 'bot' ? 'บอทกำลังคิด…' : 'รอคู่ต่อสู้เดิน';
+}
+
+function renderPanel() {
+  const { mode, result, state, me, chess } = game;
+  const online = mode === 'online';
+  const moves = chess.history();
+  $('status').textContent = statusText();
+  $('moves').innerHTML = moves.reduce((rows, m, i) => {
+    const cell = `<span${i === moves.length - 1 ? ' class="now"' : ''}>${m}</span>`;
+    return rows + (i % 2 ? cell : `${i ? '</li>' : ''}<li><span>${i / 2 + 1}.</span>${cell}`);
+  }, '');
+  $('moves').scrollTop = $('moves').scrollHeight;
+
+  $('offer').hidden = !(online && !result && state.drawOffer === other(me));
+  $('draw').hidden = $('resign').hidden = !online || Boolean(result);
+  $('draw').disabled = online && state.drawOffer !== null;
+  $('draw').textContent = online && state.drawOffer === me ? 'ขอเสมอแล้ว' : 'ขอเสมอ';
+  $('undo').hidden = online;
+  // The bot opens when you are black, so its first move alone cannot be taken back.
+  $('undo').disabled = moves.length < (mode === 'bot' && me === 'b' ? 2 : 1);
+
+  const again = $('rematch');
+  again.hidden = !result;
+  again.disabled = false;
+  again.textContent = 'เล่นอีกครั้ง';
+  if (online && result) {
+    const here = state.present[other(me)] && state.online[other(me)];
+    again.disabled = !here || state.rematch === me;
+    if (!here) again.textContent = 'คู่ต่อสู้ออกไปแล้ว';
+    else if (state.rematch === me) again.textContent = 'รอคู่ต่อสู้ตอบรับ';
+    else if (state.rematch) again.textContent = 'คู่ต่อสู้ชวนเล่นอีก: ตกลง';
+  }
+}
+
+// ---------- board input: click, drag or keyboard ----------
+
+function endDrag() {
+  if (!drag) return;
+  drag.piece.classList.remove('dragging');
+  drag.piece.removeAttribute('style');
+  drag = null;
+}
+
+const isOwn = (sq) => game.chess.get(sq)?.color === game.chess.turn();
+
+function choose(sq) {
+  if (!canMove()) return;
+  if (selected && selected !== sq) {
+    const from = selected;
+    const legal = game.chess.moves({ square: from, verbose: true }).some((m) => m.to === sq);
+    if (legal) {
+      selected = null;
+      tryMove(from, sq);
+      return render();
+    }
+  }
+  selected = isOwn(sq) && selected !== sq ? sq : null;
+  render();
+}
+
+$('board').addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('.sq');
+  if (!el || e.button || !canMove()) return;
+  const sq = el.dataset.sq;
+  if (!isOwn(sq)) return; // destinations are handled on click
+  const wasSelected = selected === sq;
+  selected = sq;
+  render();
+  drag = { from: sq, piece: el.querySelector('.piece'), x: e.clientX, y: e.clientY, size: el.offsetWidth, moved: false, wasSelected };
+});
+
+addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+  drag.moved = true;
+  drag.piece.classList.add('dragging');
+  const { size } = drag;
+  Object.assign(drag.piece.style, {
+    width: `${size}px`, height: `${size}px`, left: `${e.clientX - size / 2}px`, top: `${e.clientY - size / 2}px`,
+  });
+});
+
+addEventListener('pointerup', (e) => {
+  if (!drag) return;
+  const { from, moved, wasSelected } = drag;
+  endDrag();
+  if (!moved) {
+    if (wasSelected) { selected = null; render(); }
+    return;
+  }
+  const to = document.elementFromPoint(e.clientX, e.clientY)?.closest('.sq')?.dataset.sq;
+  if (!to || to === from) return;
+  if (!game.chess.moves({ square: from, verbose: true }).some((m) => m.to === to)) return;
+  selected = null;
+  dropped = to;
+  tryMove(from, to).then((ok) => { if (!ok) { dropped = null; render(); } });
+});
+addEventListener('pointercancel', endDrag);
+
+// Destinations wait for the full click: opening the promotion dialog on pointerdown would let
+// the same tap land on the dialog. Keyboard activation is a click with detail 0.
+$('board').addEventListener('click', (e) => {
+  const el = e.target.closest('.sq');
+  if (el && canMove() && (e.detail === 0 || !isOwn(el.dataset.sq))) choose(el.dataset.sq);
+});
+
+// ---------- buttons ----------
+
+const picked = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+
+function toLobby() {
+  request++;
+  game = null;
+  selected = null;
+  store.clear('offline');
+  for (const id of ['promotion', 'confirm']) $(id).close('');
+  show('lobby');
+}
+
+$('quick').onclick = () => playOnline({ t: 'quick', tc: picked('tc') });
+$('create').onclick = () => playOnline({ t: 'create', tc: picked('tc') });
+$('join').onsubmit = (e) => {
+  e.preventDefault();
+  playOnline({ t: 'join', code: $('code').value });
+};
+$('bot').onclick = () => {
+  const side = picked('side');
+  startOffline('bot', { level: picked('level'), me: side === 'random' ? 'wb'[Math.floor(Math.random() * 2)] : side });
+};
+$('local').onclick = () => startOffline('local');
+$('cancel').onclick = () => { disconnect(); toLobby(); };
+$('copy').onclick = async () => {
+  const link = `${location.origin}/#${$('room-code').textContent}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('คัดลอกลิงก์แล้ว ส่งให้เพื่อนได้เลย');
+  } catch {
+    prompt('คัดลอกลิงก์นี้ส่งให้เพื่อน', link); // clipboard needs https
+  }
+};
+$('accept').onclick = () => send({ t: 'draw', accept: true });
+$('decline').onclick = () => send({ t: 'draw', accept: false });
+$('draw').onclick = () => send({ t: 'draw' });
+$('resign').onclick = async () => {
+  if (await askConfirm('ยอมแพ้เกมนี้ใช่ไหม?', 'ยอมแพ้')) send({ t: 'resign' });
+};
+$('undo').onclick = undo;
+$('flip').onclick = () => { game.bottom = other(game.bottom); render(); };
+$('rematch').onclick = () => {
+  if (game.mode === 'online') return send({ t: 'rematch' });
+  startOffline(game.mode, { level: game.level, me: game.mode === 'bot' ? other(game.me) : 'w' });
+};
+$('exit').onclick = async () => {
+  if (game.mode === 'online') {
+    if (!game.result && !(await askConfirm('ออกตอนนี้จะนับว่าแพ้ ต้องการออกใช่ไหม?', 'ออกจากเกม'))) return;
+    disconnect();
+  }
+  toLobby();
+};
+
+// ---------- start-up: resume, or follow an invite link ----------
+
+function openInvite() {
+  const code = location.hash.slice(1).toUpperCase();
+  if (!code) return false;
+  history.replaceState(null, '', location.pathname);
+  if (store.get('seat')?.code === code) return false;
+  if (game && !game.result) {
+    toast('จบเกมนี้ก่อน แล้วเปิดลิงก์ชวนอีกครั้ง');
+    return true;
+  }
+  playOnline({ t: 'join', code });
+  return true;
+}
+addEventListener('hashchange', openInvite);
+
+const offline = store.get('offline');
+if (!openInvite()) {
+  const seat = store.get('seat');
+  if (seat) {
+    show('waiting');
+    $('wait-title').textContent = 'กำลังกลับเข้าเกม…';
+    $('invite').hidden = true;
+    connect({ t: 'resume', code: seat.code, token: seat.token });
+  } else if (offline) startOffline(offline.mode, offline);
+}
