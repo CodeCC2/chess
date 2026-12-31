@@ -9,6 +9,7 @@
   "scripts": {
     "start": "http-server docs -p 3000 -c-1",
     "test": "node --test",
+    "models": "node scripts/sculpt.js",
     "vendor": "cp node_modules/chess.js/dist/esm/chess.js docs/vendor/chess.js && cp node_modules/chess.js/LICENSE docs/vendor/chess.js.LICENSE && cp node_modules/peerjs/dist/peerjs.min.js docs/vendor/peerjs.min.js && cp node_modules/peerjs/LICENSE docs/vendor/peerjs.LICENSE && esbuild scripts/three-entry.js --bundle --minify --format=esm --outfile=docs/vendor/three.js && cp node_modules/three/LICENSE docs/vendor/three.LICENSE"
   },
   "devDependencies": {

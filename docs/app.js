@@ -305,7 +305,10 @@ function updateHint() {
   }
   // The owner's line always takes up space, so the buttons below never move under the pointer.
   $('hint').hidden = !ownsRoom() || Boolean(game.result);
-  $('arrow').toggleAttribute('hidden', !hint?.move);
+  const arrow = hint?.move ? arrowOutline(hint.move.from, hint.move.to) : null;
+  $('arrow').toggleAttribute('hidden', !arrow);
+  if (arrow) $('arrow').firstElementChild.setAttribute('d', `M${arrow.map((p) => p.map((v) => v.toFixed(3)).join(' ')).join('L')}z`);
+  set3d?.point(arrow);
   if (!hint) {
     $('hint').textContent = enabled ? 'ตัวช่วยจะบอกเมื่อถึงตาคุณ' : 'ตัวช่วยเดินปิดอยู่';
     return;
@@ -317,23 +320,21 @@ function updateHint() {
   const { from, to, promotion } = hint.move;
   $('hint').textContent = `ตัวช่วยแนะนำ: ${nameOf(game.chess.get(from).type)} ${squareName(from)} ไป ${squareName(to)}` +
     (promotion ? ` เลื่อนเป็น${nameOf(promotion)}` : '');
-  $('arrow').firstElementChild.setAttribute('d', arrowPath(from, to));
 }
 
-// Outline of an arrow between two square centres, in board units (8 x 8).
-function arrowPath(from, to) {
-  const centre = (sq) => {
-    const x = 'abcdefgh'.indexOf(sq[0]) + 0.5;
-    const y = 8.5 - sq[1];
-    return game.bottom === 'w' ? [x, y] : [8 - x, 8 - y];
-  };
-  const [x1, y1] = centre(from);
-  const [x2, y2] = centre(to);
+// Column and row of a square as the viewer sees it, and back.
+const flip = (i) => (game.bottom === 'w' ? i : 7 - i);
+const spotOf = (sq) => [flip('abcdefgh'.indexOf(sq[0])), flip(8 - sq[1])];
+const squareOf = ([col, row]) => 'abcdefgh'[flip(col)] + (8 - flip(row));
+
+// Corners of an arrow between the middles of two squares, in a board of 8 x 8.
+function arrowOutline(from, to) {
+  const [[x1, y1], [x2, y2]] = [from, to].map((sq) => spotOf(sq).map((i) => i + 0.5));
   const length = Math.hypot(x2 - x1, y2 - y1);
   const [ux, uy] = [(x2 - x1) / length, (y2 - y1) / length];
-  const at = (along, side) => `${(x1 + ux * along - uy * side).toFixed(3)} ${(y1 + uy * along + ux * side).toFixed(3)}`;
+  const at = (along, side) => [x1 + ux * along - uy * side, y1 + uy * along + ux * side];
   const neck = length - 0.42;
-  return `M${at(0.3, 0.07)}L${at(neck, 0.07)}L${at(neck, 0.23)}L${at(length, 0)}L${at(neck, -0.23)}L${at(neck, -0.07)}L${at(0.3, -0.07)}z`;
+  return [at(0.3, 0.07), at(neck, 0.07), at(neck, 0.23), at(length, 0), at(neck, -0.23), at(neck, -0.07), at(0.3, -0.07)];
 }
 
 // ---------- rendering ----------
@@ -394,11 +395,17 @@ function renderBoard() {
   }
   setUp3d();
   if (set3d) {
-    const ranks = bottom === 'w' ? '87654321' : '12345678';
-    const files = bottom === 'w' ? 'abcdefgh' : 'hgfedcba';
-    const pieces = chess.board().flat().filter(Boolean)
-      .map(({ square: sq, color, type }) => ({ sq, color, type: shapeOf(variant, type), col: files.indexOf(sq[0]), row: ranks.indexOf(sq[1]) }));
-    set3d.sync(pieces, { instant: rebuilt, raised: selected });
+    const placed = (sq, more) => { const [col, row] = spotOf(sq); return { ...more, col, row }; };
+    if (rebuilt || !set3d.variant) {
+      const order = [0, 1, 2, 3, 4, 5, 6, 7].map(flip);
+      set3d.dress(variant, { files: order.map((i) => FILES[variant][i]), ranks: order.map((i) => String(8 - i)) });
+    }
+    set3d.sync(chess.board().flat().filter(Boolean).map(({ square: sq, color, type }) => placed(sq, { sq, color, type: shapeOf(variant, type) })),
+      { instant: rebuilt, raised: selected });
+    const squares = last ? [last.from, last.to].filter((sq) => sq !== selected && sq !== check).map((sq) => placed(sq, { kind: 'last' })) : [];
+    if (check && check !== selected) squares.push(placed(check, { kind: 'check' }));
+    if (selected) squares.push(placed(selected, { kind: 'selected' }));
+    set3d.mark([...squares, ...targets.map((sq) => placed(sq, { kind: chess.get(sq) ? 'capture' : 'target' }))]);
   }
   if (last && shown.ply === history.length - 1) {
     if (!set3d && dropped !== last.to) slide(last.from, last.to);
@@ -423,13 +430,15 @@ function setUp3d() {
     $('game').classList.remove('ready3d');
   } else if (!set3d && !loading3d) {
     loading3d = true;
-    load3d().then(({ Pieces3D }) => {
-      if (view !== '3d' || $('game').hidden) return;
-      const frame = $('frame');
-      const css = (name) => parseFloat(getComputedStyle(frame).getPropertyValue(name));
-      set3d = new Pieces3D({ board: frame, tilt: () => css('--tilt'), distance: () => css('--away') * frame.offsetWidth,
-        // Sized and placed so that a whole piece, head included, stays inside its own square.
-        scale: [0.84, 0.78], nudge: 0.12, span: [1.24, 1.08] });
+    const frame = $('frame');
+    const css = (name) => parseFloat(getComputedStyle(frame).getPropertyValue(name));
+    load3d().then(({ Pieces3D }) => Pieces3D.create({
+      board: frame, tilt: () => css('--tilt'), distance: () => css('--away') * frame.offsetWidth, span: [1.24, 1.08],
+      // Sized and placed so that a whole piece, head included, is in the middle of its own square.
+      scale: [1, 0.79], nudge: 0.06,
+    })).then((made) => {
+      if (view !== '3d' || $('game').hidden) return made.dispose();
+      set3d = made;
       $('game').classList.add('ready3d');
     }).catch(() => {
       can3d = false;
@@ -616,7 +625,14 @@ const canReach = (from, to) => game.chess.moves({ square: from, verbose: true })
 function squareAt(e) {
   const seen = set3d?.pick(e.clientX, e.clientY);
   if (seen && (isOwn(seen) || (selected && canReach(selected, seen)))) return seen;
-  return e.target.closest('.sq')?.dataset.sq;
+  return groundAt(e);
+}
+
+// Square of the board under the pointer, whatever stands on it.
+function groundAt(e) {
+  if (!set3d) return document.elementFromPoint(e.clientX, e.clientY)?.closest('.sq')?.dataset.sq;
+  const spot = set3d.ground(e.clientX, e.clientY);
+  return spot && squareOf(spot);
 }
 
 $('stage').addEventListener('pointerdown', (e) => {
@@ -650,8 +666,7 @@ addEventListener('pointerup', (e) => {
     if (wasSelected) { selected = null; render(); }
     return;
   }
-  const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('.sq')?.dataset.sq;
-  const to = [under, set3d?.pick(e.clientX, e.clientY)].find((sq) => sq && sq !== from && canReach(from, sq));
+  const to = [groundAt(e), set3d?.pick(e.clientX, e.clientY)].find((sq) => sq && sq !== from && canReach(from, sq));
   if (!to) return;
   selected = null;
   dropped = to;

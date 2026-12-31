@@ -1,0 +1,72 @@
+<!doctype html><meta charset="utf-8"><title>Board surfaces</title>
+<!-- Paints the two board surfaces. Open in a browser and save the pictures as docs/textures/<name>.webp. -->
+<style>body { background: #222; color: #eee; font: 16px sans-serif } canvas { width: 45vw; margin: 1vw }</style>
+<script type="module">
+const SIZE = 2048, CELL = SIZE / 8;
+const hash = (x, y, s) => { let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s, 1274126177); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+function noise(x, y, s) {
+  const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g);
+  const a = hash(i, j, s), b = hash(i + 1, j, s), c = hash(i, j + 1, s), d = hash(i + 1, j + 1, s);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+const cloud = (x, y, s) => (noise(x, y, s) * 0.55 + noise(x * 2.1, y * 2.1, s + 7) * 0.28 + noise(x * 4.3, y * 4.3, s + 13) * 0.17);
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const step = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// Every tile is its own piece of shell: another cut, another direction of the layers.
+function pearl(px, py) {
+  const f = Math.floor(px / CELL), r = Math.floor(py / CELL), s = f * 31 + r * 97 + 5;
+  const dark = (f + r) % 2 === 1, turn = hash(f, r, 3) * Math.PI, cx = px / CELL - f - 0.5, cy = py / CELL - r - 0.5;
+  const x = cx * Math.cos(turn) - cy * Math.sin(turn) + hash(f, r, 9) * 40, y = cx * Math.sin(turn) + cy * Math.cos(turn);
+  const warp = cloud(x * 1.7, y * 1.7, s), fine = cloud(x * 5, y * 9, s + 1);
+  const t = y * 1.1 + warp * 1.3 + fine * 0.12;
+  const hue = (k) => 0.5 + 0.5 * Math.cos(2 * Math.PI * (t + k));
+  const layer = Math.abs(Math.sin(t * Math.PI * 7 + fine * 2)) ** 14; // edges of the layers
+  let c;
+  if (dark) {
+    c = mix([44, 98, 100], [62, 122, 114], hue(0));
+    c = mix(c, [56, 100, 126], hue(0.4) * 0.35);
+    c = mix(c, [104, 96, 134], hue(0.7) ** 3 * 0.16);
+    c = mix(c, [150, 200, 180], layer * 0.05);
+  } else {
+    c = mix([226, 216, 200], [237, 230, 218], hue(0));
+    c = mix(c, [236, 208, 202], hue(0.33) ** 2 * 0.22);
+    c = mix(c, [198, 220, 212], hue(0.62) ** 2 * 0.3);
+    c = mix(c, [206, 206, 228], hue(0.85) ** 3 * 0.22);
+    c = mix(c, [250, 248, 240], layer * 0.22);
+  }
+  const edge = Math.min(CELL / 2 - Math.abs(cx) * CELL, CELL / 2 - Math.abs(cy) * CELL);
+  const shade = 0.84 + 0.16 * step(1, 13, edge); // rounded rims
+  if (edge < 1.7) return [176, 136, 66];
+  if (edge < 3) return [60, 34, 26];
+  return c.map((v) => v * shade);
+}
+
+// One plank of teak with the grid cut into it.
+function teak(px, py) {
+  const x = px / SIZE, y = py / SIZE;
+  const bend = cloud(x * 1.3 + 4, y * 2.2, 21) * 1.0;
+  const ring = y * 13 + bend * 9, grain = 0.5 + 0.5 * Math.sin(ring * 2 * Math.PI * 0.55 + noise(x * 3, y * 40, 5) * 1.6);
+  const fibre = noise(x * 26, y * 620, 6), pore = step(0.8, 0.93, noise(x * 60, y * 900, 8)) * step(0.35, 0.7, grain);
+  let c = mix([150, 92, 46], [203, 148, 88], grain * 0.72 + fibre * 0.28);
+  c = mix(c, [118, 66, 32], step(0.6, 0.85, cloud(x * 2.2, y * 5, 33)) * 0.35);
+  c = mix(c, [82, 42, 20], pore * 0.5);
+  const near = (p) => { const m = ((p + CELL / 2) % CELL) - CELL / 2; return m; }; // signed distance to the nearest line
+  const dx = near(px), dy = near(py), d = Math.min(Math.abs(dx), Math.abs(dy), px < 8 ? px : 99, py < 8 ? py : 99);
+  if (d < 6) c = mix([58, 27, 14], c, step(1.6, 4.4, d));
+  const lit = Math.min(Math.abs(dx - 5), Math.abs(dy - 5)); // the far lip of the groove catches the light
+  c = mix(c, [236, 190, 132], (1 - step(0, 2, lit)) * 0.45);
+  return c;
+}
+
+window.paint = (at) => {
+  const canvas = document.createElement('canvas'); canvas.width = canvas.height = SIZE;
+  const g = canvas.getContext('2d'), image = g.createImageData(SIZE, SIZE);
+  for (let y = 0, i = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++, i += 4) { const c = at(x + 0.5, y + 0.5); image.data[i] = c[0]; image.data[i + 1] = c[1]; image.data[i + 2] = c[2]; image.data[i + 3] = 255; }
+  g.putImageData(image, 0, 0); document.body.append(canvas);
+  return canvas.toDataURL('image/webp', 0.86);
+};
+window.surfaces = { pearl, teak };
+document.title = 'ready';
+if (!navigator.webdriver) for (const name in surfaces) { document.body.append(name); paint(surfaces[name]); }
+</script>

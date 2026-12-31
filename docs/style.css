@@ -135,7 +135,8 @@ button:disabled { opacity: .55; cursor: default; border-color: var(--line); }
   background: linear-gradient(rgb(60 26 14 / .75) 1.500px, transparent 0) 0 0 / 100% 12.5%, linear-gradient(90deg, rgb(60 26 14 / .75) 1.500px, transparent 0) 0 0 / 12.5% 100%,
     linear-gradient(100deg, #b9824c, #c99761 35%, #b1773f 60%, #c48f58);
 }
-.ready3d .stand { display: none; }
+.ready3d .stand, .ready3d .edge { display: none; }
+.scene.ready3d .scene-board { background: none; outline: 0; box-shadow: 40px 40px 70px 20px rgb(0 0 0 / .6); }
 .pieces3d { position: absolute; pointer-events: none; }
 .stand.gone .piece, .stand.gone::before { opacity: 0; }
 
@@ -199,13 +200,14 @@ button:disabled { opacity: .55; cursor: default; border-color: var(--line); }
 #frame { position: relative; width: var(--size); aspect-ratio: 1; }
 #arrow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #arrow path { fill: #2b1418; fill-opacity: .88; stroke: var(--gold); stroke-width: .045; stroke-linejoin: round; }
-/* 3D view: the board is tilted here and pieces3d.js draws the pieces with the same projection.
+/* 3D view: pieces3d.js draws the board and the pieces; the HTML board is tilted to lie exactly over
+   the drawing, unseen, so that focus, screen readers and the fallback keep working.
    --near and --far are how much perspective stretches the closest and shrinks the farthest edge. */
 #stage { position: relative; display: flow-root; }
 #frame .edge { display: none; }
 #game.three {
-  --tilt: 32deg; --away: 7; /* camera distance in board widths: far away, so every row is seen at the same angle */
-  --size: min(100vw - 1.5rem, (100dvh - 10rem) / .88, 900px);
+  --tilt: 31deg; --away: 10; /* camera distance in board widths: far away, so every row is seen at the same angle */
+  --size: min(100vw - 1.5rem, (100dvh - 10rem) / .89, 900px);
   --near: calc(var(--away) / (var(--away) - .5 * sin(var(--tilt))));
   --far: calc(var(--away) / (var(--away) + .5 * sin(var(--tilt))));
   --side: calc(var(--size) / var(--near));
@@ -221,6 +223,8 @@ button:disabled { opacity: .55; cursor: default; border-color: var(--line); }
   background: linear-gradient(#6b3029, #2b1214); border-top: 1px solid var(--gold); transform-origin: top; transform: rotateX(-90deg);
 }
 #game.ready3d .slot { visibility: hidden; }
+#game.ready3d #frame { z-index: 1; border-image: none; border-color: transparent; }
+#game.ready3d #arrow { opacity: 0; }
 
 #board {
   display: grid; grid-template: repeat(8, minmax(0, 1fr)) / repeat(8, minmax(0, 1fr));
@@ -243,6 +247,8 @@ button:disabled { opacity: .55; cursor: default; border-color: var(--line); }
 .sq.target::after { content: ""; position: absolute; inset: 35%; border-radius: 50%; background: rgb(43 20 24 / .5); }
 .sq.target.occupied::after { inset: 4%; background: none; border: clamp(3px, .8vmin, 6px) solid rgb(198 63 42 / .85); }
 .sq.target:hover { box-shadow: inset 0 0 0 4px rgb(224 185 104 / .9); }
+#game.ready3d .sq { background: none; box-shadow: none; }
+#game.ready3d .sq::after, #game.ready3d .sq small { display: none; }
 .sq small { position: absolute; font-size: clamp(.6rem, 1.6vmin, .8rem); line-height: 1; font-weight: 700; }
 .sq .file { right: 5%; bottom: 4%; }
 .sq .rank { left: 5%; top: 5%; }
@@ -275,7 +281,7 @@ dialog::backdrop { background: rgb(16 8 10 / .7); }
 #toast { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); width: max-content; max-width: 92vw; z-index: 20; background: var(--pearl); color: #2b1418; font-weight: 600; padding: .75rem 1.25rem; border-radius: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .6); }
 
 @media (min-width: 901px) {
-  #game.three { --size: min(100vw - 24.5rem, (100dvh - 10rem) / .88, 900px); }
+  #game.three { --size: min(100vw - 24.5rem, (100dvh - 10rem) / .89, 900px); }
 }
 @media (max-width: 760px) {
   #game.three { --frame: 9px; }

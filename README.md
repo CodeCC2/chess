@@ -46,13 +46,17 @@ npm install
 npm start        # http://localhost:3000
 npm test
 npm run vendor   # คัดลอกไลบรารีเวอร์ชันใหม่ไปที่ docs/vendor
+npm run models   # ปั้นตัวม้าและหัวบิชอปใหม่ไปที่ docs/models
 ```
 
 | ไฟล์ | หน้าที่ |
 | --- | --- |
 | `docs/app.js` | หน้าจอและการเล่นทั้งหมด |
 | `docs/hero.js`, `docs/pieces.js` | กระดานหน้าแรก และรูปตัวหมาก 2D |
-| `docs/pieces3d.js` | ตัวหมากสามมิติ (three.js) ที่ซ้อนบนกระดาน HTML |
+| `docs/pieces3d.js` | ฉากสามมิติ (three.js): กระดาน ไฮไลต์ และตัวหมากอยู่ในฉากเดียวกัน ตัวหมากจึงไม่เลื่อนจากช่อง |
+| `docs/shapes3d.js` | รูปทรงตัวหมากสามมิติทั้งสองแบบ |
+| `docs/models/` | ตัวม้าและหัวบิชอปที่ปั้นไว้แล้ว สร้างจาก `scripts/sculpt.js` |
+| `docs/textures/` | ผิวกระดานหอยมุกและไม้สัก วาดจาก `scripts/textures.html` |
 | `docs/net.js` | ต่อ WebRTC หาคู่ และต่อกลับเมื่อหลุด |
 | `docs/rooms.js` | กรรมการ: ตรวจตาเดิน เวลา ผลแพ้ชนะ |
 | `docs/variants.js` | รวมหมากรุกสองแบบไว้หลังหน้าตาเดียวกัน และตัดสินผล |

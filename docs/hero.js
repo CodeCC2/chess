@@ -72,23 +72,23 @@ export function playHero(scene, load3d) {
 
   reset();
   const css = (name) => parseFloat(getComputedStyle(board).getPropertyValue(name));
-  load3d().then(({ Pieces3D }) => {
+  load3d().then(async ({ Pieces3D }) => {
     // The player may already be in a game: wait until the lobby is on screen and has a size.
-    const visible = new ResizeObserver(() => {
-      if (!board.offsetParent) return;
-      visible.disconnect();
-      try {
-        set3d = new Pieces3D({
-          board, tilt: () => css('--tilt'), turn: () => css('--turn'), distance: () => 1000, span: [1.75, 1.35], moveMs: 700,
-        });
-      } catch {
-        return; // no WebGL: the flat pieces stay
-      }
-      show3d();
-      scene.classList.add('ready3d');
+    await new Promise((seen) => {
+      const visible = new ResizeObserver(() => {
+        if (!board.offsetParent) return;
+        visible.disconnect();
+        seen();
+      });
+      visible.observe(board);
     });
-    visible.observe(board);
-  }).catch(() => {});
+    set3d = await Pieces3D.create({
+      board, tilt: () => css('--tilt'), turn: () => css('--turn'), distance: () => 1000, rim: 0.42, deep: 0.5, span: [1.75, 1.35], moveMs: 700,
+    });
+    set3d.dress(variant);
+    show3d();
+    scene.classList.add('ready3d');
+  }).catch(() => {}); // no WebGL: the flat pieces stay
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const rest = () => { while (calm && ply < 22) step(); };
   rest();
@@ -103,6 +103,7 @@ export function playHero(scene, load3d) {
       variant = next;
       scene.classList.toggle('makruk', variant === 'makruk');
       reset();
+      set3d?.dress(variant);
       show3d();
       rest();
     },
