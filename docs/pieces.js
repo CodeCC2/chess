@@ -18,6 +18,24 @@ const SHAPES = {
     '<path class="line" d="M13.600 28.400c5.600-1.500 12.200-1.500 17.800 0"/>',
 };
 
+// Thai set: stupa shapes for khun, khon and met, a low drum for the ruea, a shell for the bia.
+Object.assign(SHAPES, {
+  tk: '<path d="M22.500 1.800l2.100 9h-4.200z"/><rect x="18.700" y="10.200" width="7.600" height="2.700" rx="1.300"/><rect x="17.200" y="12.900" width="10.600" height="2.900" rx="1.400"/>' +
+    '<path d="M17.600 15.800h9.800c.6 6.600 3 11.500 6.600 14.400v2.400H11v-2.400c3.600-2.900 6-7.800 6.600-14.400z"/><path class="line" d="M13.400 29.200h18.200M16.800 21.800h11.400"/>',
+  ts: '<circle cx="22.500" cy="11.400" r="3"/><rect x="17.800" y="14" width="9.400" height="2.900" rx="1.400"/>' +
+    '<path d="M18.400 16.900h8.200c.5 6 2.500 10.600 5.900 13.300v2.400h-20v-2.400c3.400-2.700 5.400-7.300 5.900-13.300z"/><path class="line" d="M14.600 29.200h15.800"/>',
+  tm: '<circle cx="22.500" cy="18.900" r="2.700"/><path d="M19.400 21.300h6.200c.4 4.600 1.900 7.900 4.700 9.700v1.600H14.700V31c2.800-1.800 4.300-5.100 4.700-9.700z"/>',
+  tn: SHAPES.n,
+  tr: '<path d="M19.500 16.400h6l1.300 3.300h-8.600z"/><path d="M13.400 19.700h18.200c1.700 0 2.900 1.500 2.900 3.400h-24c0-1.900 1.200-3.400 2.900-3.400z"/>' +
+    '<path d="M9.200 23.100h26.600c1.100 3.400.2 6.900-2.300 9.500h-22c-2.500-2.600-3.400-6.100-2.300-9.500z"/><path class="line" d="M11.400 27.600h22.200"/>',
+  tp: '<path d="M9.600 35.400c0-7.700 5.700-12.900 12.900-12.900s12.900 5.200 12.900 12.900c0 2.600-1.500 4.400-3.900 4.400h-18c-2.400 0-3.900-1.800-3.900-4.400z"/>' +
+    '<path class="line" d="M13.800 33.600c1.300-4.500 4.600-7 8.700-7"/>',
+  // A promoted pawn lies face up.
+  tf: '<circle cx="22.500" cy="27" r="13"/><circle class="line" cx="22.500" cy="27" r="9.600"/>' +
+    `<g class="line">${[0, 45, 90, 135].map((a) => `<ellipse cx="22.500" cy="27" rx="7" ry="2.300" transform="rotate(${a} 22.500 27)"/>`).join('')}</g>`,
+});
+const NO_FOOT = ['tp', 'tf'];
+
 // One shared pair of gradients, in piece coordinates so every part is lit the same way.
 document.body.insertAdjacentHTML('beforeend', `
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -30,4 +48,4 @@ document.body.insertAdjacentHTML('beforeend', `
 </defs></svg>`);
 
 export const pieceSvg = (color, type) =>
-  `<svg class="piece ${color}" fill="url(#${color === 'w' ? 'ivory' : 'ebony'})" viewBox="0 0 45 45" aria-hidden="true">${SHAPES[type]}${BASE}</svg>`;
+  `<svg class="piece ${color}" fill="url(#${color === 'w' ? 'ivory' : 'ebony'})" viewBox="0 0 45 45" aria-hidden="true">${SHAPES[type]}${NO_FOOT.includes(type) ? '' : BASE}</svg>`;

@@ -1,6 +1,6 @@
 // The referee: owns the rules, the clocks and the result of online games.
 // Players only send intentions. A connection is any object with send(object).
-import { Chess } from './vendor/chess.js';
+import { VARIANTS, newGame, outcome } from './variants.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no look-alikes (I/1, O/0)
 export const TIME_CONTROLS = ['0+0', '3+2', '5+0', '10+0', '15+10'];
@@ -19,9 +19,9 @@ export class GameError extends Error {
 }
 
 class Room {
-  constructor(code, tc) {
+  constructor(code, tc, variant) {
     const [minutes, inc] = tc.split('+').map(Number);
-    Object.assign(this, { code, tc, inc: inc * 1000, base: minutes * 60_000 });
+    Object.assign(this, { code, tc, variant, inc: inc * 1000, base: minutes * 60_000 });
     this.players = { w: null, b: null };
     this.absence = { w: null, b: null }; // timers running while a player is offline
     this.absentUntil = { w: null, b: null };
@@ -30,7 +30,7 @@ class Room {
   }
 
   reset() {
-    this.chess = new Chess();
+    this.chess = newGame(this.variant);
     this.clock = this.base ? { w: this.base, b: this.base } : null;
     this.turnStarted = Date.now();
     this.result = null;
@@ -58,6 +58,7 @@ class Room {
       t: 'state',
       code: this.code,
       tc: this.tc,
+      variant: this.variant,
       started: this.started,
       moves: this.chess.history(),
       clock: this.clock && { w: this.remaining('w'), b: this.remaining('b') },
@@ -104,8 +105,8 @@ export class Lobby {
     }
   }
 
-  create(conn, { tc, color, code = newCode() }) {
-    const room = this.open(conn, tc, code);
+  create(conn, { tc, variant = 'chess', color, code = newCode() }) {
+    const room = this.open(conn, tc, variant, code);
     this.sit(conn, room, ['w', 'b'].includes(color) ? color : 'wb'[randomInt(2)]);
     this.broadcast(room);
   }
@@ -150,12 +151,8 @@ export class Lobby {
     room.turnStarted = Date.now();
     if (room.drawOffer === other(color)) room.drawOffer = null; // moving declines it
 
-    const g = room.chess;
-    if (g.isCheckmate()) this.finish(room, color, 'checkmate');
-    else if (g.isStalemate()) this.finish(room, null, 'stalemate');
-    else if (g.isInsufficientMaterial()) this.finish(room, null, 'material');
-    else if (g.isThreefoldRepetition()) this.finish(room, null, 'repetition');
-    else if (g.isDrawByFiftyMoves()) this.finish(room, null, 'fifty');
+    const over = outcome(room.chess);
+    if (over) this.finish(room, over.winner, over.reason);
     else {
       this.armFlag(room);
       this.broadcast(room);
@@ -244,10 +241,10 @@ export class Lobby {
     return seat;
   }
 
-  open(conn, tc, code) {
-    if (!TIME_CONTROLS.includes(tc)) throw new GameError('bad_request');
+  open(conn, tc, variant, code) {
+    if (!TIME_CONTROLS.includes(tc) || !VARIANTS.includes(variant)) throw new GameError('bad_request');
     this.leave(conn);
-    const room = new Room(code, tc);
+    const room = new Room(code, tc, variant);
     this.rooms.set(code, room);
     return room;
   }
@@ -256,9 +253,9 @@ export class Lobby {
   snapshot() {
     const [room] = this.rooms.values();
     if (!room) return null;
-    const { code, tc, clock, turnStarted, result, drawOffer, rematch, assist, players } = room;
+    const { code, tc, variant, clock, turnStarted, result, drawOffer, rematch, assist, players } = room;
     return {
-      code, tc, clock, turnStarted, result, drawOffer, rematch, assist,
+      code, tc, variant, clock, turnStarted, result, drawOffer, rematch, assist,
       moves: room.chess.history(),
       tokens: { w: players.w?.token, b: players.b?.token },
     };
@@ -267,8 +264,8 @@ export class Lobby {
   // Everyone starts offline and has to resume. Time the host spent away counts only on
   // the host's own clock: the guest could not have moved.
   restore({ moves, tokens, ...saved }, hostColor) {
-    const room = new Room(saved.code, saved.tc);
-    Object.assign(room, saved);
+    const room = new Room(saved.code, saved.tc, saved.variant ?? 'chess');
+    Object.assign(room, saved, { variant: room.variant });
     for (const m of moves) room.chess.move(m);
     if (room.chess.turn() !== hostColor) room.turnStarted = Date.now();
     this.rooms.set(room.code, room);

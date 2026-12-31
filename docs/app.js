@@ -1,15 +1,20 @@
-import { Chess } from './vendor/chess.js';
 import { playHero } from './hero.js';
 import { Net } from './net.js';
 import { pieceSvg } from './pieces.js';
+import { newGame, outcome, shapeOf } from './variants.js';
 
 const $ = (id) => document.getElementById(id);
 const other = (c) => (c === 'w' ? 'b' : 'w');
+const GAME = { chess: 'หมากรุกสากล', makruk: 'หมากรุกไทย' };
 const SIDE = { w: 'ขาว', b: 'ดำ' };
 const LEVEL = { easy: 'ง่าย', medium: 'กลาง', hard: 'ยาก', expert: 'ยากมาก' };
-const PIECE = { p: 'เบี้ย', n: 'ม้า', b: 'บิชอป', r: 'เรือ', q: 'ควีน', k: 'คิง' };
+const NAMES = {
+  chess: { p: 'เบี้ย', n: 'ม้า', b: 'บิชอป', r: 'เรือ', q: 'ควีน', k: 'คิง' },
+  makruk: { p: 'เบี้ย', f: 'เบี้ยหงาย', m: 'เม็ด', s: 'โคน', n: 'ม้า', r: 'เรือ', k: 'ขุน' },
+};
+const FILES = { chess: [...'abcdefgh'], makruk: [...'กขคงจฉชญ'] };
 const REASON = {
-  checkmate: 'รุกฆาต', stalemate: 'อับ (ไม่มีตาเดิน)', material: 'ตัวหมากไม่พอรุกฆาต', repetition: 'ตำแหน่งซ้ำ 3 ครั้ง',
+  checkmate: 'รุกฆาต', stalemate: 'อับ (ไม่มีตาเดิน)', material: 'ตัวหมากไม่พอรุกฆาต', counting: 'นับครบศักดิ์', repetition: 'ตำแหน่งซ้ำ 3 ครั้ง',
   fifty: 'ครบกฎ 50 ตา', agreement: 'ตกลงกัน', resign: 'ยอมแพ้', timeout: 'หมดเวลา', left: 'ออกจากเกม', abandoned: 'ขาดการเชื่อมต่อ',
 };
 const ERRORS = {
@@ -22,7 +27,7 @@ const ERRORS = {
   opponent_offline: 'คู่ต่อสู้หลุดการเชื่อมต่อ ยังเริ่มเกมใหม่ไม่ได้',
 };
 
-// mode: 'online' | 'bot' | 'local'. `bottom` is the colour shown at the bottom.
+// variant: 'chess' | 'makruk'. mode: 'online' | 'bot' | 'local'. `bottom` is the colour shown at the bottom.
 let game = null;
 let selected = null;
 let drag = null;
@@ -75,14 +80,10 @@ function click(capture) {
 
 // ---------- game state ----------
 
-function localResult(chess) {
-  if (chess.isCheckmate()) return { winner: other(chess.turn()), reason: 'checkmate' };
-  if (chess.isStalemate()) return { winner: null, reason: 'stalemate' };
-  if (chess.isInsufficientMaterial()) return { winner: null, reason: 'material' };
-  if (chess.isThreefoldRepetition()) return { winner: null, reason: 'repetition' };
-  if (chess.isDrawByFiftyMoves()) return { winner: null, reason: 'fifty' };
-  return null;
-}
+// How the game on screen names and draws things.
+const nameOf = (type) => NAMES[game.variant][type];
+const icon = (color, type) => pieceSvg(color, shapeOf(game.variant, type));
+const squareName = (sq) => FILES[game.variant]['abcdefgh'.indexOf(sq[0])] + sq[1];
 
 function canMove() {
   if (!game || game.result) return false;
@@ -96,7 +97,7 @@ async function tryMove(from, to) {
   const options = chess.moves({ square: from, verbose: true }).filter((m) => m.to === to);
   if (!options.length) return false;
   let promotion;
-  if (options[0].promotion) {
+  if (options[0].promotion && game.variant === 'chess') {
     const current = game;
     const ply = chess.history().length;
     promotion = await choosePromotion(chess.turn());
@@ -117,7 +118,7 @@ async function tryMove(from, to) {
 function choosePromotion(color) {
   const dlg = $('promotion');
   dlg.innerHTML = ['q', 'r', 'b', 'n']
-    .map((t) => `<button value="${t}" aria-label="${PIECE[t]}">${pieceSvg(color, t)}</button>`).join('');
+    .map((t) => `<button value="${t}" aria-label="${nameOf(t)}">${icon(color, t)}</button>`).join('');
   dlg.returnValue = '';
   dlg.showModal();
   return new Promise((done) => dlg.addEventListener('close', () => done(dlg.returnValue), { once: true }));
@@ -132,10 +133,10 @@ $('promotion').addEventListener('click', (e) => {
 let worker;
 let request = 0;
 
-function startOffline(mode, { level, me = 'w', moves = [] } = {}) {
-  const chess = new Chess();
+function startOffline(mode, { variant = 'chess', level, me = 'w', moves = [] }) {
+  const chess = newGame(variant);
   for (const m of moves) chess.move(m);
-  game = { mode, level, me, bottom: me, chess, result: null };
+  game = { mode, variant, level, me, bottom: me, chess, result: null };
   selected = null;
   show('game');
   afterOfflineMove();
@@ -143,8 +144,8 @@ function startOffline(mode, { level, me = 'w', moves = [] } = {}) {
 }
 
 function afterOfflineMove() {
-  game.result = localResult(game.chess);
-  store.set('offline', { mode: game.mode, level: game.level, me: game.me, moves: game.chess.history() });
+  game.result = outcome(game.chess);
+  store.set('offline', { mode: game.mode, variant: game.variant, level: game.level, me: game.me, moves: game.chess.history() });
   if (game.mode === 'bot' && !game.result && game.chess.turn() !== game.me) askBot();
 }
 
@@ -169,7 +170,7 @@ function think(level, answer) {
   const seen = game.chess.history({ verbose: true }).map((m) => m.after);
   worker.onmessage = ({ data }) => data.id === request && answer(data.move, id);
   worker.onerror = () => toast('บอทโหลดไม่สำเร็จ ลองรีเฟรชหน้านี้');
-  worker.postMessage({ id, fen: game.chess.fen(), level, seen });
+  worker.postMessage({ id, variant: game.variant, moves: game.chess.history(), fen: game.chess.fen(), level, seen });
 }
 
 function undo() {
@@ -236,7 +237,7 @@ function receive(msg, snapshot) {
     toast('เกมนี้ถูกเปิดในแท็บอื่นแล้ว');
   } else if (msg.t === 'error') {
     // Two people reached the same waiting opponent: the slower one keeps searching.
-    if (store.get('quick') && !store.get('seat') && ['room_full', 'no_room'].includes(msg.code)) return net.quick(picked('tc'));
+    if (store.get('quick') && !store.get('seat') && ['room_full', 'no_room'].includes(msg.code)) return net.quick(chosen());
     if (ERRORS[msg.code]) toast(ERRORS[msg.code]);
     if (['expired', 'network', 'blocked'].includes(msg.code) || !store.get('seat')) {
       disconnect();
@@ -252,14 +253,15 @@ function applyState(state) {
     $('wait-title').textContent = seat.quick ? 'กำลังหาคู่เล่น…' : 'รอเพื่อนเข้าห้อง';
     $('invite').hidden = Boolean(seat.quick);
     $('room-code').textContent = state.code;
-    $('wait-note').textContent = seat.quick ? 'เกมจะเริ่มทันทีที่มีคนเลือกเวลาเดียวกัน' : '';
+    $('wait-note').textContent = `${GAME[state.variant ?? 'chess']}${seat.quick ? ' เกมจะเริ่มทันทีที่มีคนเลือกแบบเดียวกัน' : ''}`;
     return show('waiting');
   }
   const fresh = game?.mode !== 'online';
-  const chess = new Chess();
+  const { variant = 'chess' } = state; // missing when the host still has an older page open
+  const chess = newGame(variant);
   for (const m of state.moves) chess.move(m);
   game = {
-    mode: 'online', me: seat.color, bottom: fresh ? seat.color : game.bottom,
+    mode: 'online', variant, me: seat.color, bottom: fresh ? seat.color : game.bottom,
     chess, result: state.result, state, received: performance.now(),
   };
   if (fresh || chess.turn() !== game.me) selected = null;
@@ -313,8 +315,8 @@ function updateHint() {
     return;
   }
   const { from, to, promotion } = hint.move;
-  $('hint').textContent = `ตัวช่วยแนะนำ: ${PIECE[game.chess.get(from).type]} ${from} ไป ${to}` +
-    (promotion ? ` เลื่อนเป็น${PIECE[promotion]}` : '');
+  $('hint').textContent = `ตัวช่วยแนะนำ: ${nameOf(game.chess.get(from).type)} ${squareName(from)} ไป ${squareName(to)}` +
+    (promotion ? ` เลื่อนเป็น${nameOf(promotion)}` : '');
   $('arrow').firstElementChild.setAttribute('d', arrowPath(from, to));
 }
 
@@ -354,18 +356,20 @@ function buildBoard() {
   if (game.bottom === 'b') { files.reverse(); ranks.reverse(); }
   $('board').innerHTML = ranks.flatMap((r, y) => files.map((f, x) => {
     const col = 'abcdefgh'.indexOf(f);
-    const dark = (col + r) % 2 === 1;
+    const dark = game.variant === 'chess' && (col + r) % 2 === 1; // Makruk boards are plain
     const sheen = (col * 83 + r * 137) % 360; // direction the shell catches the light
     return `<button class="sq${dark ? ' dark' : ''}" data-sq="${f}${r}" style="--a:${sheen}">` +
-      `<span class="slot"></span>${x === 0 ? `<small class="rank">${r}</small>` : ''}${y === 7 ? `<small class="file">${f}</small>` : ''}</button>`;
+      `<span class="slot"></span>${x === 0 ? `<small class="rank">${r}</small>` : ''}${y === 7 ? `<small class="file">${FILES[game.variant][col]}</small>` : ''}</button>`;
   })).join('');
 }
 
-let shown = { ply: 0, bottom: null };
+let shown = { ply: 0, bottom: null, variant: null };
 function renderBoard() {
   endDrag();
-  const { chess, bottom } = game;
-  if (shown.bottom !== bottom || !$('board').firstChild) buildBoard();
+  const { chess, bottom, variant } = game;
+  const rebuilt = shown.bottom !== bottom || shown.variant !== variant;
+  if (rebuilt) buildBoard();
+  $('game').classList.toggle('makruk', variant === 'makruk');
   const history = chess.history({ verbose: true });
   const last = history.at(-1);
   const targets = selected ? chess.moves({ square: selected, verbose: true }).map((m) => m.to) : [];
@@ -378,7 +382,7 @@ function renderBoard() {
     const id = p ? p.color + p.type : '';
     if (slot.dataset.piece !== id) {
       slot.dataset.piece = id;
-      slot.innerHTML = p ? pieceSvg(p.color, p.type) : '';
+      slot.innerHTML = p ? icon(p.color, p.type) : '';
     }
     el.classList.toggle('last', sq === last?.from || sq === last?.to);
     el.classList.toggle('check', sq === check);
@@ -386,22 +390,22 @@ function renderBoard() {
     el.classList.toggle('target', targets.includes(sq));
     el.classList.toggle('occupied', Boolean(p));
     el.classList.toggle('mine', movable && p?.color === chess.turn());
-    el.setAttribute('aria-label', p ? `${sq} ${PIECE[p.type]}${SIDE[p.color]}` : sq);
+    el.setAttribute('aria-label', p ? `${squareName(sq)} ${nameOf(p.type)}${SIDE[p.color]}` : squareName(sq));
   }
   setUp3d();
   if (set3d) {
     const ranks = bottom === 'w' ? '87654321' : '12345678';
     const files = bottom === 'w' ? 'abcdefgh' : 'hgfedcba';
     const pieces = chess.board().flat().filter(Boolean)
-      .map(({ square: sq, color, type }) => ({ sq, color, type, col: files.indexOf(sq[0]), row: ranks.indexOf(sq[1]) }));
-    set3d.sync(pieces, { instant: shown.bottom !== bottom, raised: selected });
+      .map(({ square: sq, color, type }) => ({ sq, color, type: shapeOf(variant, type), col: files.indexOf(sq[0]), row: ranks.indexOf(sq[1]) }));
+    set3d.sync(pieces, { instant: rebuilt, raised: selected });
   }
   if (last && shown.ply === history.length - 1) {
     if (!set3d && dropped !== last.to) slide(last.from, last.to);
     click(last.captured);
   }
   dropped = null;
-  shown = { ply: history.length, bottom };
+  shown = { ply: history.length, bottom, variant };
 }
 
 // The 3D set needs WebGL and CSS trigonometry; without them the flat board is used.
@@ -458,21 +462,25 @@ function playerName(color) {
   return `คู่ต่อสู้ (${SIDE[color]})`;
 }
 
-const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+const VALUES = {
+  chess: { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 },
+  makruk: { p: 1, f: 2, m: 2, s: 3, n: 3, r: 5, k: 0 },
+};
 function renderPlayers() {
   const history = game.chess.history({ verbose: true });
+  const values = VALUES[game.variant];
   const material = { w: 0, b: 0 };
-  for (const p of game.chess.board().flat()) if (p) material[p.color] += VALUES[p.type] ?? 0;
+  for (const p of game.chess.board().flat()) if (p) material[p.color] += values[p.type];
   for (const [id, color] of [['top', other(game.bottom)], ['bottom', game.bottom]]) {
     const el = $(id);
-    el.querySelector('.avatar').innerHTML = pieceSvg(color, 'k');
+    el.querySelector('.avatar').innerHTML = icon(color, 'k');
     el.querySelector('b').textContent = playerName(color);
     el.querySelector('.tag').hidden = game.state?.assist !== color;
     const taken = history.filter((m) => m.color === color && m.captured).map((m) => m.captured);
-    taken.sort((a, b) => VALUES[a] - VALUES[b]);
+    taken.sort((a, b) => values[a] - values[b]);
     const lead = material[color] - material[other(color)];
     el.querySelector('.taken').innerHTML =
-      taken.map((t) => pieceSvg(other(color), t)).join('') + (lead > 0 ? `<i>+${lead}</i>` : '');
+      taken.map((t) => icon(other(color), t)).join('') + (lead > 0 ? `<i>+${lead}</i>` : '');
     el.classList.toggle('active', !game.result && game.chess.turn() === color);
     el.classList.toggle('away', game.mode === 'online' && !game.result && !game.state.online[color]);
   }
@@ -522,11 +530,27 @@ function statusText() {
   return mode === 'bot' ? 'บอทกำลังคิด…' : 'รอคู่ต่อสู้เดิน';
 }
 
+// "ม้า ข1-ง2": Thai files, with x for a capture and the check mark at the end.
+const thaiMove = (m) => `${nameOf(m.piece)} ${squareName(m.from)}${m.captured ? 'x' : '-'}${squareName(m.to)}${m.check}`;
+
+// Makruk only: how far the count towards a draw has got. The line is always there, so that
+// the buttons below stay put when counting starts.
+function renderCount() {
+  const makruk = game.variant === 'makruk' && !game.result;
+  $('count').hidden = !makruk;
+  if (!makruk) return;
+  const now = game.chess.counting();
+  $('count').textContent = !now ? 'เริ่มนับศักดิ์เมื่อเบี้ยหมดกระดาน'
+    : now.honour === 'board' ? `ศักดิ์กระดาน: นับ ${now.count} จาก ${now.limit}`
+      : `ศักดิ์หมาก: ขุน${SIDE[now.by]}นับ ${now.count} จาก ${now.limit}`;
+}
+
 function renderPanel() {
   const { mode, result, state, me, chess } = game;
   const online = mode === 'online';
-  const moves = chess.history();
+  const moves = game.variant === 'makruk' ? chess.history({ verbose: true }).map(thaiMove) : chess.history();
   $('status').textContent = statusText();
+  renderCount();
   if (!result) delete $('game').dataset.outcome;
   else $('game').dataset.outcome = !result.winner ? 'draw' : mode === 'local' || result.winner === me ? 'win' : 'loss';
   $('moves').innerHTML = moves.reduce((rows, m, i) => {
@@ -647,14 +671,30 @@ $('stage').addEventListener('click', (e) => {
 // ---------- decoration ----------
 
 for (const el of document.querySelectorAll('[data-pieces]')) {
-  el.innerHTML = el.dataset.pieces.split(' ').map(([color, type]) => pieceSvg(color, type)).join('');
+  el.innerHTML = el.dataset.pieces.split(' ').map((id) => pieceSvg(id[0], id.slice(1))).join('');
 }
 const load3d = () => import('./pieces3d.js');
-playHero(document.querySelector('.scene'), load3d);
+const hero = playHero(document.querySelector('.scene'), load3d);
+
+function dressLobby(variant) {
+  hero.show(variant);
+  document.querySelector('#local-panel .emblem').innerHTML = ['w', 'b'].map((c) => pieceSvg(c, shapeOf(variant, 'k'))).join('');
+}
+
+// The kind of game picked last time is still picked on the next visit.
+for (const input of document.querySelectorAll('input[name=variant]')) {
+  input.checked = input.value === (localStorage.getItem('variant') ?? 'chess');
+  input.onchange = () => {
+    localStorage.setItem('variant', input.value);
+    dressLobby(input.value);
+  };
+  if (input.checked) dressLobby(input.value);
+}
 
 // ---------- buttons ----------
 
 const picked = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+const chosen = () => ({ tc: picked('tc'), variant: picked('variant') });
 
 function toLobby() {
   request++;
@@ -665,8 +705,8 @@ function toLobby() {
   show('lobby');
 }
 
-$('quick').onclick = () => playOnline(() => net.quick(picked('tc')), true);
-$('create').onclick = () => playOnline(() => net.host({ tc: picked('tc') }));
+$('quick').onclick = () => playOnline(() => net.quick(chosen()), true);
+$('create').onclick = () => playOnline(() => net.host(chosen()));
 $('join').onsubmit = (e) => {
   e.preventDefault();
   joinRoom($('code').value);
@@ -674,9 +714,9 @@ $('join').onsubmit = (e) => {
 const joinRoom = (code) => playOnline(() => net.join(code.trim().toUpperCase()));
 $('bot').onclick = () => {
   const side = picked('side');
-  startOffline('bot', { level: picked('level'), me: side === 'random' ? 'wb'[Math.floor(Math.random() * 2)] : side });
+  startOffline('bot', { variant: picked('variant'), level: picked('level'), me: side === 'random' ? 'wb'[Math.floor(Math.random() * 2)] : side });
 };
-$('local').onclick = () => startOffline('local');
+$('local').onclick = () => startOffline('local', { variant: picked('variant') });
 $('cancel').onclick = () => { disconnect(); toLobby(); };
 $('copy').onclick = async () => {
   const link = `${location.origin}${location.pathname}#${$('room-code').textContent}`;
@@ -703,7 +743,7 @@ $('view').onclick = () => {
 $('flip').onclick = () => { game.bottom = other(game.bottom); render(); };
 $('rematch').onclick = () => {
   if (game.mode === 'online') return send({ t: 'rematch' });
-  startOffline(game.mode, { level: game.level, me: game.mode === 'bot' ? other(game.me) : 'w' });
+  startOffline(game.mode, { variant: game.variant, level: game.level, me: game.mode === 'bot' ? other(game.me) : 'w' });
 };
 $('exit').onclick = async () => {
   if (game.mode === 'online') {

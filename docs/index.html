@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#170f12">
-<meta name="description" content="เล่นหมากรุกกับเพื่อนออนไลน์ กับบอท หรือสองคนบนเครื่องเดียว ไม่ต้องสมัครสมาชิก">
+<meta name="description" content="เล่นหมากรุกสากลและหมากรุกไทยกับเพื่อนออนไลน์ กับบอท หรือสองคนบนเครื่องเดียว ไม่ต้องสมัครสมาชิก">
 <title>หมากรุกออนไลน์</title>
 <link rel="icon" href="./icon.svg">
 <link rel="preload" href="./fonts/chonburi-thai-400-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -22,6 +22,12 @@
   <div class="scene" aria-hidden="true">
     <div class="scene-board"><i class="edge front"></i><i class="edge side"></i></div>
   </div>
+
+  <fieldset class="variants">
+    <legend>เลือกแบบหมากรุก</legend>
+    <label><input type="radio" name="variant" value="chess" checked><span><i data-pieces="wn"></i>หมากรุกสากล</span></label>
+    <label><input type="radio" name="variant" value="makruk"><span><i data-pieces="wts"></i>หมากรุกไทย</span></label>
+  </fieldset>
 
   <section class="panel" id="online-panel">
     <h2>เล่นกับคนออนไลน์</h2>
@@ -99,6 +105,7 @@
   </div>
   <aside>
     <p id="status" role="status"></p>
+    <p id="count" hidden></p>
     <p id="hint" role="status" hidden></p>
     <div id="offer" class="row" hidden>
       <span>คู่ต่อสู้ขอเสมอ</span>

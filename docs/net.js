@@ -142,10 +142,10 @@ export class Net {
 
   // ---- host ----
 
-  async host({ tc, quick = false }) {
+  async host({ tc, variant, quick = false }) {
     const session = this.begin();
     try {
-      await this.referee(session, newCode(), quick, (lobby, local, code) => lobby.handle(local, { t: 'create', tc, code }));
+      await this.referee(session, newCode(), quick, (lobby, local, code) => lobby.handle(local, { t: 'create', tc, variant, code }));
     } catch {
       this.fail(session, 'network');
     }
@@ -196,13 +196,13 @@ export class Net {
     this.changed();
   }
 
-  // ---- quick match: a well-known id per time control that hands out a room code ----
+  // ---- quick match: a well-known id per game and time control that hands out a room code ----
 
   async openSlot(session, code, lobby) {
-    const { tc } = lobby.rooms.get(code);
+    const { tc, variant } = lobby.rooms.get(code);
     if (lobby.rooms.get(code).started) return;
     try {
-      const slot = await this.peer(session, slotId(tc));
+      const slot = await this.peer(session, slotId(tc, variant));
       session.closeSlot = () => slot.destroy();
       if (lobby.rooms.get(code)?.started) return slot.destroy();
       slot.on('connection', (conn) => conn.on('open', () => conn.send({ code })));
@@ -211,18 +211,18 @@ export class Net {
       }, 3000));
     } catch {
       // Someone else took the slot first: go and play them instead.
-      if (this.session === session && !lobby.rooms.get(code)?.started) this.quick(tc);
+      if (this.session === session && !lobby.rooms.get(code)?.started) this.quick({ tc, variant });
     }
   }
 
-  async quick(tc) {
+  async quick({ tc, variant }) {
     const session = this.begin();
     try {
       const peer = await this.peer(session);
       for (let attempt = 0; attempt < 3; attempt++) {
         let code;
         try {
-          const conn = await dial(peer, slotId(tc));
+          const conn = await dial(peer, slotId(tc, variant));
           code = await new Promise((done, fail) => {
             conn.on('data', (msg) => done(String(msg?.code)));
             setTimeout(fail, 5000, new Error('timeout'));
@@ -237,7 +237,7 @@ export class Net {
         await sleep(300 + Math.random() * 700);
         if (this.session !== session) return;
       }
-      await this.host({ tc, quick: true });
+      await this.host({ tc, variant, quick: true });
     } catch {
       this.fail(session, 'network');
     }
@@ -284,4 +284,4 @@ export class Net {
   }
 }
 
-const slotId = (tc) => `quick-${tc.replace('+', '-')}`;
+const slotId = (tc, variant) => `quick-${variant === 'chess' ? '' : `${variant}-`}${tc.replace('+', '-')}`;

@@ -137,6 +137,51 @@ function knight() {
   };
 }
 
+// The Thai set: stupas in three sizes, a low drum and flat shells.
+function khun() {
+  return {
+    body: [turned(...foot(0.33), [0.25, 0.2], [0.18, 0.3, 0.165, 0.46, 0.15, 0.6], ...collar(0.17, 0.61), ...collar(0.13, 0.66), ...collar(0.095, 0.71), [0, 0.76])],
+    gold: [ring(0.292, 0.118), ring(0.17, 0.46, 0.012), ring(0.18, 0.632, 0.012), turned([0.075, 0.75], [0.045, 0.85, 0.022, 0.93, 0.014, 1.1], [0, 1.112])],
+  };
+}
+
+function khon() {
+  return {
+    body: [turned(...foot(0.3), [0.155, 0.27, 0.14, 0.38, 0.12, 0.5], ...collar(0.145, 0.51), ...collar(0.105, 0.56), [0.06, 0.61], { ball: [0.675, 0.085] })],
+    gold: [ring(0.262, 0.118), ring(0.155, 0.532, 0.012)],
+  };
+}
+
+function met() {
+  return {
+    body: [turned(...foot(0.25), [0.115, 0.23, 0.105, 0.3, 0.085, 0.37], ...collar(0.11, 0.38), [0.05, 0.43], { ball: [0.485, 0.07] })],
+    gold: [ring(0.212, 0.118)],
+  };
+}
+
+function ruea() {
+  return {
+    body: [turned(...foot(0.33), [0.27, 0.2, 0.32, 0.23, 0.32, 0.3], [0.315, 0.35], [0.28, 0.385], [0.2, 0.39], [0.17, 0.43, 0.08, 0.44], [0, 0.44])],
+    gold: [ring(0.292, 0.118), ring(0.318, 0.325), ball(0.05, 0, 0.45, 0)],
+  };
+}
+
+function bia() {
+  return {
+    body: [turned([0.25, 0], [0.285, 0.05, 0.255, 0.1], [0.2, 0.2, 0.07, 0.205], [0, 0.205])],
+    gold: [ring(0.12, 0.194, 0.01)],
+  };
+}
+
+// Promoted: the shell lies on its back and shows a gold flower.
+function biaNgai() {
+  const petals = Array.from({ length: 8 }, (_, i) => new T.SphereGeometry(0.05, 16, 10).scale(1.35, 0.4, 0.62).translate(0.105, 0.128, 0).rotateY(i * 45 * RAD));
+  return {
+    body: [turned([0.16, 0], [0.25, 0.03, 0.28, 0.13], [0.265, 0.155], [0.225, 0.155], [0.2, 0.125], [0, 0.125])],
+    gold: [ring(0.245, 0.157, 0.012), ball(0.032, 0, 0.13, 0), ...petals],
+  };
+}
+
 const toCreased = (g) => T.toCreasedNormals(g, 50 * RAD);
 
 // Merge the parts of a piece so that it costs two draw calls.
@@ -151,24 +196,30 @@ function merged(parts) {
   return geometry;
 }
 
-let kit;
-function pieceKit() {
-  if (kit) return kit;
-  const shapes = {};
-  for (const [type, build] of Object.entries({ p: pawn, r: rook, n: knight, b: bishop, q: queen, k: king })) {
-    const { body, gold } = build();
+const BUILDERS = {
+  p: pawn, r: rook, n: knight, b: bishop, q: queen, k: king,
+  tp: bia, tf: biaNgai, tr: ruea, tn: knight, ts: khon, tm: met, tk: khun,
+};
+const shapes = {};
+function shapeKit(type) {
+  if (!shapes[type]) {
+    const { body, gold } = BUILDERS[type]();
     shapes[type] = { body: merged(body), gold: merged(gold) };
     // Keep the tall pieces low enough not to reach into the square behind them.
     const height = { k: 0.79, q: 0.77, r: 0.9 }[type];
     if (height) Object.values(shapes[type]).forEach((g) => g.scale(1, height, 1));
   }
-  kit = {
-    shapes,
+  return shapes[type];
+}
+
+let materials;
+function materialKit() {
+  materials ??= {
     w: new T.MeshPhysicalMaterial({ color: '#e6cda4', roughness: 0.34, clearcoat: 0.5, clearcoatRoughness: 0.25 }),
     b: new T.MeshPhysicalMaterial({ color: '#2a1519', roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12 }),
     gold: new T.MeshStandardMaterial({ color: '#eab94f', metalness: 1, roughness: 0.3, envMapIntensity: 1.7 }),
   };
-  return kit;
+  return materials;
 }
 
 // ---------- scene ----------
@@ -277,7 +328,7 @@ export class Pieces3D {
     }
     this.pieces = [...next.map(([p]) => p), ...leaving, ...before];
     for (const [p, want] of next) {
-      const jump = p.sq !== want.sq && p.type === 'n' ? 0.6 : 0;
+      const jump = p.sq !== want.sq && p.type.endsWith('n') ? 0.6 : 0;
       p.sq = want.sq;
       const goal = { x: want.col - 3.5, z: want.row - 3.5 + this.nudge, y: want.sq === raised ? 0.16 : 0, scale: 1 };
       this.animate(p, goal, instant ? 0 : this.moveMs, 0, now, jump);
@@ -286,10 +337,11 @@ export class Pieces3D {
   }
 
   add({ sq, color, type, col, row }) {
-    const { shapes, [color]: body, gold } = pieceKit();
+    const shape = shapeKit(type);
+    const { [color]: body, gold } = materialKit();
     const group = new T.Group();
     const [width, height] = this.scale;
-    for (const [geometry, material] of [[shapes[type].body, body], [shapes[type].gold, gold]]) {
+    for (const [geometry, material] of [[shape.body, body], [shape.gold, gold]]) {
       const mesh = new T.Mesh(geometry, material);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.scale.set(width, height, width);
