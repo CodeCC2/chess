@@ -39,6 +39,7 @@ npm run vendor   # คัดลอกไลบรารีเวอร์ชั�
 | ไฟล์ | หน้าที่ |
 | --- | --- |
 | `docs/app.js` | หน้าจอและการเล่นทั้งหมด |
+| `docs/hero.js`, `docs/pieces.js` | กระดานสามมิติหน้าแรก และรูปตัวหมาก |
 | `docs/net.js` | ต่อ WebRTC หาคู่ และต่อกลับเมื่อหลุด |
 | `docs/rooms.js` | กรรมการ: ตรวจตาเดิน เวลา ผลแพ้ชนะ |
 | `docs/engine.js`, `docs/bot.js` | บอท (รันใน Web Worker) |

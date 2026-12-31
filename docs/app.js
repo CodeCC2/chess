@@ -1,4 +1,5 @@
 import { Chess } from './vendor/chess.js';
+import { playHero } from './hero.js';
 import { Net } from './net.js';
 import { pieceSvg } from './pieces.js';
 
@@ -289,8 +290,10 @@ function buildBoard() {
   const ranks = [8, 7, 6, 5, 4, 3, 2, 1];
   if (game.bottom === 'b') { files.reverse(); ranks.reverse(); }
   $('board').innerHTML = ranks.flatMap((r, y) => files.map((f, x) => {
-    const dark = ('abcdefgh'.indexOf(f) + r) % 2 === 1;
-    return `<button class="sq${dark ? ' dark' : ''}" data-sq="${f}${r}">` +
+    const col = 'abcdefgh'.indexOf(f);
+    const dark = (col + r) % 2 === 1;
+    const sheen = (col * 83 + r * 137) % 360; // direction the shell catches the light
+    return `<button class="sq${dark ? ' dark' : ''}" data-sq="${f}${r}" style="--a:${sheen}">` +
       `<span class="slot"></span>${x === 0 ? `<small class="rank">${r}</small>` : ''}${y === 7 ? `<small class="file">${f}</small>` : ''}</button>`;
   })).join('');
 }
@@ -359,6 +362,7 @@ function renderPlayers() {
   for (const p of game.chess.board().flat()) if (p) material[p.color] += VALUES[p.type] ?? 0;
   for (const [id, color] of [['top', other(game.bottom)], ['bottom', game.bottom]]) {
     const el = $(id);
+    el.querySelector('.avatar').innerHTML = pieceSvg(color, 'k');
     el.querySelector('b').textContent = playerName(color);
     const taken = history.filter((m) => m.color === color && m.captured).map((m) => m.captured);
     taken.sort((a, b) => VALUES[a] - VALUES[b]);
@@ -419,6 +423,8 @@ function renderPanel() {
   const online = mode === 'online';
   const moves = chess.history();
   $('status').textContent = statusText();
+  if (!result) delete $('game').dataset.outcome;
+  else $('game').dataset.outcome = !result.winner ? 'draw' : mode === 'local' || result.winner === me ? 'win' : 'loss';
   $('moves').innerHTML = moves.reduce((rows, m, i) => {
     const cell = `<span${i === moves.length - 1 ? ' class="now"' : ''}>${m}</span>`;
     return rows + (i % 2 ? cell : `${i ? '</li>' : ''}<li><span>${i / 2 + 1}.</span>${cell}`);
@@ -517,6 +523,13 @@ $('board').addEventListener('click', (e) => {
   const el = e.target.closest('.sq');
   if (el && canMove() && (e.detail === 0 || !isOwn(el.dataset.sq))) choose(el.dataset.sq);
 });
+
+// ---------- decoration ----------
+
+for (const el of document.querySelectorAll('[data-pieces]')) {
+  el.innerHTML = el.dataset.pieces.split(' ').map(([color, type]) => pieceSvg(color, type)).join('');
+}
+playHero(document.querySelector('.scene'));
 
 // ---------- buttons ----------
 
